@@ -1,23 +1,36 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { evaluateAtsScore, resumeToPlainText } from '@/lib/ats-scorer';
 
+// Aumenta o tempo máximo de execução da função serverless na Vercel (até 60s)
+export const maxDuration = 60;
+
 const rateLimitMap = new Map<string, { count: number; timestamp: number }>();
 const LIMIT = 15;
 const WINDOW_MS = 60 * 60 * 1000;
 
-const MODELS = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'];
+const MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+];
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function callGeminiWithRetry(apiKey: string, prompt: string) {
-  for (const model of MODELS) {
+  let lastStatus = 503;
+
+  for (let i = 0; i < MODELS.length; i++) {
+    const model = MODELS[i];
     try {
-      console.log(`[ATS] Processando com modelo: ${model}...`);
+      console.log(`[ATS] Tentativa ${i + 1}/${MODELS.length} com modelo: ${model}...`);
 
       const response = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          signal: AbortSignal.timeout(22000),
+          signal: AbortSignal.timeout(14000),
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
             generationConfig: {
@@ -33,25 +46,38 @@ async function callGeminiWithRetry(apiKey: string, prompt: string) {
         return await response.json();
       }
 
+      lastStatus = response.status;
       const errBody = await response.text();
       console.warn(`[ATS] ${model} falhou [${response.status}]:`, errBody);
 
-      if (response.status !== 503 && response.status !== 429) {
-        throw new Error(`Erro na API Gemini (${response.status})`);
+      // Se for erro de chave inválida (400/403), interrompe imediatamente
+      if (response.status === 400 || response.status === 403) {
+        throw new Error(`INVALID_API_KEY:${response.status}`);
+      }
+
+      // Aguarda 1.2s antes de tentar o próximo modelo em caso de 429, 503 ou 404
+      if (i < MODELS.length - 1) {
+        await sleep(1200);
       }
     } catch (err: unknown) {
-      if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
-        console.warn(`[ATS] Timeout em ${model}. Tentando fallback...`);
-        continue;
-      }
-      if (err instanceof Error && err.message.startsWith('Erro na API Gemini')) {
+      if (err instanceof Error && err.message.startsWith('INVALID_API_KEY')) {
         throw err;
       }
+
+      if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+        console.warn(`[ATS] Timeout em ${model}. Tentando fallback...`);
+        lastStatus = 504;
+        continue;
+      }
+
       console.warn(`[ATS] Falha de conexão em ${model}:`, err);
+      if (i < MODELS.length - 1) {
+        await sleep(1000);
+      }
     }
   }
 
-  throw new Error('SERVERS_BUSY');
+  throw new Error(`SERVERS_BUSY:${lastStatus}`);
 }
 
 export async function POST(req: NextRequest) {
@@ -79,7 +105,7 @@ export async function POST(req: NextRequest) {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
       return NextResponse.json(
-        { error: 'Chave GEMINI_API_KEY não configurada no servidor.' },
+        { error: 'Chave GEMINI_API_KEY não configurada na Vercel.' },
         { status: 500 }
       );
     }
@@ -189,7 +215,21 @@ Retorne APENAS um JSON válido (sem markdown \`\`\`json) seguindo exatamente est
       },
     });
   } catch (error: unknown) {
-    if (error instanceof Error && error.message === 'SERVERS_BUSY') {
+    if (error instanceof Error && error.message.startsWith('INVALID_API_KEY')) {
+      return NextResponse.json(
+        { error: 'Chave GEMINI_API_KEY inválida ou sem permissão na Vercel.' },
+        { status: 403 }
+      );
+    }
+
+    if (error instanceof Error && error.message.startsWith('SERVERS_BUSY')) {
+      const status = error.message.split(':')[1];
+      if (status === '429') {
+        return NextResponse.json(
+          { error: 'Limite temporário de requisições da API Gemini atingido. Aguarde 15 segundos e tente novamente.' },
+          { status: 429 }
+        );
+      }
       return NextResponse.json(
         { error: 'Os servidores de IA estão congestionados no momento. Tente novamente em alguns segundos.' },
         { status: 503 }
