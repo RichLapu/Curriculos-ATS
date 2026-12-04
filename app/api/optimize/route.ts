@@ -7,12 +7,11 @@ const rateLimitMap = new Map<string, { count: number; timestamp: number }>();
 const LIMIT = 15;
 const WINDOW_MS = 60 * 60 * 1000;
 
-export const maxDuration = 60;
-
 const MODELS = [
   'gemini-2.5-flash',
+  'gemini-3.5-flash-lite',
   'gemini-2.5-flash-lite',
-  'gemini-2.0-flash',
+  'gemini-3.8-flash',
 ];
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -30,7 +29,7 @@ async function callGeminiWithRetry(apiKey: string, prompt: string) {
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          signal: AbortSignal.timeout(30000),
+          signal: AbortSignal.timeout(25000),
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
             generationConfig: {
@@ -55,7 +54,7 @@ async function callGeminiWithRetry(apiKey: string, prompt: string) {
       }
 
       if (i < MODELS.length - 1) {
-        await sleep(800);
+        await sleep(1000 * (i + 1));
       }
     } catch (err: unknown) {
       if (err instanceof Error && err.message.startsWith('API_AUTH_ERROR')) {
@@ -63,15 +62,15 @@ async function callGeminiWithRetry(apiKey: string, prompt: string) {
       }
 
       if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
-        console.warn(`[ATS] Timeout (30s) em ${model}. Tentando fallback...`);
-        attemptsLog.push(`${model}: Timeout 30s`);
+        console.warn(`[ATS] Timeout (25s) em ${model}. Tentando próximo modelo...`);
+        attemptsLog.push(`${model}: Timeout 25s`);
         continue;
       }
 
       console.warn(`[ATS] Falha de conexão em ${model}:`, err);
       attemptsLog.push(`${model}: Erro de rede`);
       if (i < MODELS.length - 1) {
-        await sleep(800);
+        await sleep(1000 * (i + 1));
       }
     }
   }
@@ -115,7 +114,7 @@ export async function POST(req: NextRequest) {
     const languageRules =
       validLanguage === 'en-US'
         ? `IDIOMA OBRIGATÓRIO: INGLÊS AMERICANO (EN-US).
-TRADUZA INTEGRALMENTE TODOS OS TEXTOS DO CURRÍCULO, DA CARTA DE APRESENTAÇÃO ("coverLetter") E DO PERFIL LINKEDIN ("linkedinHeadline", "linkedinAbout") PARA INGLÊS PROFISSIONAL (incluindo cargos, bullets, meses/datas como "May 2022 – Present", cursos e localização como "Brazil"). NÃO deixe nenhuma frase em português nesses campos.
+TRADUZA INTEGRALMENTE TODOS OS TEXTOS DO CURRÍCULO, DA CARTA DE APRESENTAÇÃO ("coverLetter") E DO PERFIL LINKEDIN ("linkedinHeadline", "linkedinAbout") PARA INGLÊS PROFISSIONAL (incluindo cargos, bullets, meses/datas como "May 2022 – Present", projetos, cursos e localização como "Brazil"). NÃO deixe nenhuma frase em português nesses campos.
 O array "improvements" deve ficar em português.`
         : `IDIOMA OBRIGATÓRIO: PORTUGUÊS BRASILEIRO (PT-BR).
 Escreva todo o currículo, a carta de apresentação e os textos do LinkedIn em português profissional e direto.`;
