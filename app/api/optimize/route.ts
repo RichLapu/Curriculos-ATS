@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { evaluateAtsScore, resumeToPlainText } from '@/lib/ats-scorer';
 
-// Aumenta o tempo máximo de execução da função serverless na Vercel (até 60s)
 export const maxDuration = 60;
 
 const rateLimitMap = new Map<string, { count: number; timestamp: number }>();
@@ -10,15 +9,15 @@ const WINDOW_MS = 60 * 60 * 1000;
 
 const MODELS = [
   'gemini-3.5-flash-lite',
+  'gemini-2.5-flash-lite',
   'gemini-3.8-flash',
   'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
 ];
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function callGeminiWithRetry(apiKey: string, prompt: string) {
-  let lastStatus = 503;
+  const attemptsLog: string[] = [];
 
   for (let i = 0; i < MODELS.length; i++) {
     const model = MODELS[i];
@@ -30,7 +29,7 @@ async function callGeminiWithRetry(apiKey: string, prompt: string) {
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          signal: AbortSignal.timeout(14000),
+          signal: AbortSignal.timeout(30000),
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
             generationConfig: {
@@ -46,38 +45,37 @@ async function callGeminiWithRetry(apiKey: string, prompt: string) {
         return await response.json();
       }
 
-      lastStatus = response.status;
       const errBody = await response.text();
       console.warn(`[ATS] ${model} falhou [${response.status}]:`, errBody);
+      attemptsLog.push(`${model}: HTTP ${response.status}`);
 
-      // Se for erro de chave inválida (400/403), interrompe imediatamente
       if (response.status === 400 || response.status === 403) {
-        throw new Error(`INVALID_API_KEY:${response.status}`);
+        throw new Error(`API_AUTH_ERROR:${response.status}`);
       }
 
-      // Aguarda 1.2s antes de tentar o próximo modelo em caso de 429, 503 ou 404
       if (i < MODELS.length - 1) {
-        await sleep(1200);
+        await sleep(800);
       }
     } catch (err: unknown) {
-      if (err instanceof Error && err.message.startsWith('INVALID_API_KEY')) {
+      if (err instanceof Error && err.message.startsWith('API_AUTH_ERROR')) {
         throw err;
       }
 
       if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
-        console.warn(`[ATS] Timeout em ${model}. Tentando fallback...`);
-        lastStatus = 504;
+        console.warn(`[ATS] Timeout (30s) em ${model}. Tentando fallback...`);
+        attemptsLog.push(`${model}: Timeout 30s`);
         continue;
       }
 
       console.warn(`[ATS] Falha de conexão em ${model}:`, err);
+      attemptsLog.push(`${model}: Erro de rede`);
       if (i < MODELS.length - 1) {
-        await sleep(1000);
+        await sleep(800);
       }
     }
   }
 
-  throw new Error(`SERVERS_BUSY:${lastStatus}`);
+  throw new Error(`ALL_MODELS_FAILED|${attemptsLog.join(' | ')}`);
 }
 
 export async function POST(req: NextRequest) {
@@ -117,19 +115,19 @@ export async function POST(req: NextRequest) {
       validLanguage === 'en-US'
         ? `IDIOMA OBRIGATÓRIO: INGLÊS AMERICANO (EN-US).
 TRADUZA INTEGRALMENTE TODOS OS TEXTOS DO CURRÍCULO, DA CARTA DE APRESENTAÇÃO ("coverLetter") E DO PERFIL LINKEDIN ("linkedinHeadline", "linkedinAbout") PARA INGLÊS PROFISSIONAL (incluindo cargos, bullets, meses/datas como "May 2022 – Present", cursos e localização como "Brazil"). NÃO deixe nenhuma frase em português nesses campos.
-O array "improvements" deve ficar em português para o usuário entender o que foi ajustado.`
+O array "improvements" deve ficar em português.`
         : `IDIOMA OBRIGATÓRIO: PORTUGUÊS BRASILEIRO (PT-BR).
-Escreva todo o currículo, a carta de apresentação e os textos do LinkedIn em português profissional e claro.`;
+Escreva todo o currículo, a carta de apresentação e os textos do LinkedIn em português profissional e direto.`;
 
     const prompt = `
 Você é um especialista sênior em Recrutamento Técnico e sistemas ATS (Gupy, Workday, Greenhouse, Lever).
 Reescreva o currículo abaixo otimizado para máxima pontuação em filtros ATS, mantendo total veracidade dos fatos:
-- Garanta cabeçalho completo com nome, título profissional claro e contatos/links.
+- Cabeçalho completo com nome, título profissional claro e contatos/links.
 - Use verbos de ação fortes no início de cada bullet point das experiências e termine cada bullet com ponto final.
-- Preserve todos os números, métricas e indicadores técnicos reais presentes no currículo original.
-- Extraia e organize os projetos relevantes mencionados no currículo no array "projects" (se não houver projetos explícitos, retorne array vazio []).
-- Liste em "matchedKeywords" as palavras-chave técnicas incluídas e em "missingKeywords" até 8 palavras-chave importantes da vaga ou do mercado que estão ausentes no currículo original (para o candidato avaliar adicionar).
-- Gere também uma carta de apresentação objetiva ("coverLetter", 3 parágrafos curtos prontos para enviar ao recrutador), uma Headline otimizada para LinkedIn ("linkedinHeadline", máx. 220 caracteres) e um resumo "Sobre" para LinkedIn ("linkedinAbout", 2 parágrafos estratégicos).
+- Preserve todos os números, métricas e indicadores técnicos reais do currículo original.
+- Extraia os projetos relevantes mencionados para "projects" (ou [] se não houver).
+- Liste em "matchedKeywords" as palavras-chave incluídas e em "missingKeywords" até 6 termos relevantes da vaga/mercado ausentes no original.
+- Gere "coverLetter" (2 parágrafos curtos e diretos ao recrutador), "linkedinHeadline" (máx. 200 caracteres) e "linkedinAbout" (1 parágrafo estratégico de 4 a 5 linhas).
 
 ${languageRules}
 
@@ -138,7 +136,7 @@ ${jobDescription ? `DESCRIÇÃO DA VAGA ALVO:\n${jobDescription}\n` : ''}
 CURRÍCULO ORIGINAL:
 ${resumeText}
 
-Retorne APENAS um JSON válido (sem markdown \`\`\`json) seguindo exatamente esta estrutura:
+Retorne APENAS um JSON válido seguindo exatamente esta estrutura:
 {
   "matchedKeywords": string[],
   "missingKeywords": string[],
@@ -187,7 +185,12 @@ Retorne APENAS um JSON válido (sem markdown \`\`\`json) seguindo exatamente est
       throw new Error('Resposta vazia retornada pelo modelo de IA.');
     }
 
-    const parsed = JSON.parse(rawText);
+    const cleanedJson = rawText
+      .replace(/^```json\s*/i, '')
+      .replace(/```\s*$/i, '')
+      .trim();
+
+    const parsed = JSON.parse(cleanedJson);
 
     const optimizedPlainText = resumeToPlainText(parsed.optimizedResume, validLanguage);
     const breakdownAfter = evaluateAtsScore(optimizedPlainText, jobDescription);
@@ -215,30 +218,25 @@ Retorne APENAS um JSON válido (sem markdown \`\`\`json) seguindo exatamente est
       },
     });
   } catch (error: unknown) {
-    if (error instanceof Error && error.message.startsWith('INVALID_API_KEY')) {
+    if (error instanceof Error && error.message.startsWith('API_AUTH_ERROR')) {
+      const code = error.message.split(':')[1];
       return NextResponse.json(
-        { error: 'Chave GEMINI_API_KEY inválida ou sem permissão na Vercel.' },
+        { error: `Erro de autenticação/permissão na GEMINI_API_KEY (HTTP ${code}). Verifique a variável na Vercel.` },
         { status: 403 }
       );
     }
 
-    if (error instanceof Error && error.message.startsWith('SERVERS_BUSY')) {
-      const status = error.message.split(':')[1];
-      if (status === '429') {
-        return NextResponse.json(
-          { error: 'Limite temporário de requisições da API Gemini atingido. Aguarde 15 segundos e tente novamente.' },
-          { status: 429 }
-        );
-      }
+    if (error instanceof Error && error.message.startsWith('ALL_MODELS_FAILED')) {
+      const details = error.message.split('|')[1] || '';
       return NextResponse.json(
-        { error: 'Os servidores de IA estão congestionados no momento. Tente novamente em alguns segundos.' },
+        { error: `Falha ao obter resposta da IA (${details}). Tente novamente.` },
         { status: 503 }
       );
     }
 
     console.error('[ATS] Erro interno:', error);
     return NextResponse.json(
-      { error: 'Erro interno ao processar a solicitação.' },
+      { error: error instanceof Error ? `Erro interno: ${error.message}` : 'Erro interno ao processar a solicitação.' },
       { status: 500 }
     );
   }
