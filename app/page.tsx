@@ -97,7 +97,7 @@ export default function Home() {
 
   const showToast = (msg: string, type: 'success' | 'error' = 'success') => {
     setNotification({ msg, type });
-    setTimeout(() => setNotification(null), 4000);
+    setTimeout(() => setNotification(null), 4500);
   };
 
   // Auditoria ATS instantânea no navegador enquanto o usuário digita ou importa PDF
@@ -197,7 +197,7 @@ export default function Home() {
     showToast('Perfil removido.');
   };
 
-  // Extrai texto do PDF direto no navegador preservando quebras de linha reais
+  // Extrai texto do PDF direto no navegador preservando quebras de linha reais e colapsando letras espaçadas
   const handlePdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -209,6 +209,7 @@ export default function Home() {
 
     setPdfFileName(file.name);
     setIsParsingPdf(true);
+    setResult(null);
 
     try {
       if (file.name.endsWith('.txt')) {
@@ -253,10 +254,16 @@ export default function Home() {
         extractedText += pageText + '\n\n';
       }
 
-      if (!extractedText.trim()) {
+      const cleanedExtracted = extractedText
+        .replace(/\b(?:[A-ZÀ-Ú][ \t]){2,}[A-ZÀ-Ú]\b/g, (match) =>
+          match.replace(/[ \t]/g, '')
+        )
+        .trim();
+
+      if (!cleanedExtracted) {
         showToast('Não foi possível extrair texto deste PDF.', 'error');
       } else {
-        setResumeText(extractedText.trim());
+        setResumeText(cleanedExtracted);
         showToast(`PDF "${file.name}" extraído com sucesso!`);
       }
     } catch {
@@ -473,12 +480,14 @@ ${r.skills.join(' • ')}`;
             padding: 0 !important;
             box-shadow: none !important;
             border: none !important;
+            letter-spacing: normal !important;
           }
           #ats-printable-resume h1,
           #ats-printable-resume h2,
           #ats-printable-resume h3 {
             break-after: avoid;
             page-break-after: avoid;
+            letter-spacing: normal !important;
           }
           #ats-printable-resume li,
           #ats-printable-resume p,
@@ -653,7 +662,11 @@ ${r.skills.join(' • ')}`;
                 </h2>
                 {resumeText && (
                   <button
-                    onClick={() => setResumeText('')}
+                    onClick={() => {
+                      setResumeText('');
+                      setResult(null);
+                      setPdfFileName('');
+                    }}
                     className="text-sm text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
                   >
                     Limpar texto
@@ -701,7 +714,13 @@ ${r.skills.join(' • ')}`;
                     Seu Currículo Atual
                   </label>
                   {resumeText.trim().length >= 30 && (
-                    <span className="text-xs font-semibold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-md">
+                    <span
+                      className={`text-xs font-semibold px-2.5 py-0.5 rounded-md ${
+                        liveScore.total >= 85
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80'
+                          : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
                       Leitura ATS atual: <strong>{liveScore.total}%</strong>
                     </span>
                   )}
@@ -983,7 +1002,7 @@ ${r.skills.join(' • ')}`;
                   </div>
                 </div>
 
-                {/* ABA 1: VISUALIZAÇÃO FOLHA A4 */}
+                {/* ABA 1: VISUALIZAÇÃO FOLHA A4 (Sem letter-spacing artificial para leitura 100% ATS) */}
                 {activeTab === 'preview' && (
                   <div className="relative bg-slate-200/60 p-3 sm:p-6 rounded-2xl border border-slate-200/80 overflow-x-auto print:overflow-visible print:bg-white print:p-0 print:border-none">
                     {isOptimizing && (
@@ -1000,11 +1019,14 @@ ${r.skills.join(' • ')}`;
                     <div
                       id="ats-printable-resume"
                       className="bg-white max-w-[794px] mx-auto shadow-md border border-slate-200 p-8 sm:p-11 text-slate-900"
-                      style={{ fontFamily: 'Arial, Helvetica, sans-serif' }}
+                      style={{
+                        fontFamily: 'Arial, Helvetica, sans-serif',
+                        letterSpacing: 'normal',
+                      }}
                     >
                       {/* Cabeçalho do Candidato */}
                       <header className="border-b-2 border-slate-900 pb-3.5 mb-5">
-                        <h1 className="text-2xl font-bold tracking-wide text-slate-950 uppercase">
+                        <h1 className="text-2xl font-bold text-slate-950 uppercase">
                           {result.optimizedResume.fullName}
                         </h1>
                         <p className="text-base font-semibold text-slate-700 mt-1">
@@ -1018,7 +1040,7 @@ ${r.skills.join(' • ')}`;
                       {/* Resumo Profissional */}
                       {result.optimizedResume.summary && (
                         <section className="mb-5">
-                          <h2 className="text-sm font-bold uppercase tracking-widest text-slate-950 border-b border-slate-300 pb-1 mb-2.5">
+                          <h2 className="text-sm font-bold uppercase text-slate-950 border-b border-slate-300 pb-1 mb-2.5">
                             {language === 'en-US'
                               ? 'Professional Summary'
                               : 'Resumo Profissional'}
@@ -1032,7 +1054,7 @@ ${r.skills.join(' • ')}`;
                       {/* Experiência Profissional */}
                       {result.optimizedResume.experience?.length > 0 && (
                         <section className="mb-5">
-                          <h2 className="text-sm font-bold uppercase tracking-widest text-slate-950 border-b border-slate-300 pb-1 mb-3">
+                          <h2 className="text-sm font-bold uppercase text-slate-950 border-b border-slate-300 pb-1 mb-3">
                             {language === 'en-US'
                               ? 'Work Experience'
                               : 'Experiência Profissional'}
@@ -1071,7 +1093,7 @@ ${r.skills.join(' • ')}`;
                       {result.optimizedResume.projects &&
                         result.optimizedResume.projects.length > 0 && (
                           <section className="mb-5">
-                            <h2 className="text-sm font-bold uppercase tracking-widest text-slate-950 border-b border-slate-300 pb-1 mb-3">
+                            <h2 className="text-sm font-bold uppercase text-slate-950 border-b border-slate-300 pb-1 mb-3">
                               {language === 'en-US' ? 'Key Projects' : 'Projetos Relevantes'}
                             </h2>
                             <div className="space-y-3">
@@ -1102,7 +1124,7 @@ ${r.skills.join(' • ')}`;
                       {/* Formação Acadêmica */}
                       {result.optimizedResume.education?.length > 0 && (
                         <section className="mb-5">
-                          <h2 className="text-sm font-bold uppercase tracking-widest text-slate-950 border-b border-slate-300 pb-1 mb-2.5">
+                          <h2 className="text-sm font-bold uppercase text-slate-950 border-b border-slate-300 pb-1 mb-2.5">
                             {language === 'en-US' ? 'Education' : 'Formação Acadêmica'}
                           </h2>
                           <div className="space-y-2">
@@ -1130,7 +1152,7 @@ ${r.skills.join(' • ')}`;
                       {/* Competências Técnicas */}
                       {result.optimizedResume.skills?.length > 0 && (
                         <section className="mb-5">
-                          <h2 className="text-sm font-bold uppercase tracking-widest text-slate-950 border-b border-slate-300 pb-1 mb-2.5">
+                          <h2 className="text-sm font-bold uppercase text-slate-950 border-b border-slate-300 pb-1 mb-2.5">
                             {language === 'en-US'
                               ? 'Technical Skills & Tools'
                               : 'Competências Técnicas & Ferramentas'}
@@ -1145,7 +1167,7 @@ ${r.skills.join(' • ')}`;
                       {result.optimizedResume.certifications &&
                         result.optimizedResume.certifications.length > 0 && (
                           <section>
-                            <h2 className="text-sm font-bold uppercase tracking-widest text-slate-950 border-b border-slate-300 pb-1 mb-2.5">
+                            <h2 className="text-sm font-bold uppercase text-slate-950 border-b border-slate-300 pb-1 mb-2.5">
                               {language === 'en-US'
                                 ? 'Certifications'
                                 : 'Certificações e Cursos'}

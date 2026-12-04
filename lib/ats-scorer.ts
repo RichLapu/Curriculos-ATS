@@ -42,8 +42,14 @@ function stripAccents(str: string): string {
   return str.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 }
 
+function collapseSpacedLetters(str: string): string {
+  return str.replace(/\b(?:[A-ZÀ-Ú][ \t]){2,}[A-ZÀ-Ú]\b/g, (match) =>
+    match.replace(/[ \t]/g, '')
+  );
+}
+
 function normalizeText(raw: string): string {
-  return raw
+  return collapseSpacedLetters(raw)
     .replace(/[•▪◦●■◆\-–—]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -73,12 +79,12 @@ export function evaluateAtsScore(
 
   // 2. Seções Padrão Reconhecidas por ATS (até 25 pts)
   let sections = 0;
-  const hasSummary = /\b(resumo|objetivo|sobre|summary|profile|about)\b/i.test(normalized);
-  const hasExperience = /\b(experi[êe]ncia|hist[óo]rico profissional|experience|work history|employment)\b/i.test(
+  const hasSummary = /\b(resumo|objetivo|sobre|summary|profile|about)/i.test(normalized);
+  const hasExperience = /\b(experi[êe]ncia|hist[óo]rico profissional|experience|work history|employment)/i.test(
     normalized
   );
-  const hasEducation = /\b(forma[çc][ãa]o|educa[çc][ãa]o|acad[êe]mic|education|academic)\b/i.test(normalized);
-  const hasSkills = /\b(compet[êe]ncias|habilidades|tecnologias|ferramentas|skills|technologies|tools)\b/i.test(
+  const hasEducation = /\b(forma[çc][ãa]o|educa[çc][ãa]o|acad[êe]mic|education|academic)/i.test(normalized);
+  const hasSkills = /\b(compet[êe]ncias|habilidades|tecnologias|ferramentas|skills|technologies|tools)/i.test(
     normalized
   );
 
