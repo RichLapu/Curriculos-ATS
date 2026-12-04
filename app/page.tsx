@@ -78,6 +78,7 @@ export default function Home() {
   const [activeTab, setActiveTab] = useState<'preview' | 'kit' | 'edit'>('preview');
 
   const [isOptimizing, setIsOptimizing] = useState(false);
+  const [progress, setProgress] = useState(0);
   const [isParsingPdf, setIsParsingPdf] = useState(false);
   const [isExportingDocx, setIsExportingDocx] = useState(false);
   const [pdfFileName, setPdfFileName] = useState('');
@@ -105,6 +106,47 @@ export default function Home() {
     () => evaluateAtsScore(resumeText, jobDescription),
     [resumeText, jobDescription]
   );
+
+  // Progresso visual assintótico durante o processamento da IA
+  useEffect(() => {
+    if (!isOptimizing) {
+      setProgress(0);
+      return;
+    }
+
+    setProgress(10);
+    const interval = setInterval(() => {
+      setProgress((prev) => {
+        if (prev < 32) return prev + 6;
+        if (prev < 62) return prev + 3.5;
+        if (prev < 84) return prev + 1.5;
+        if (prev < 95) return Number((prev + 0.4).toFixed(1));
+        return prev;
+      });
+    }, 350);
+
+    return () => clearInterval(interval);
+  }, [isOptimizing]);
+
+  const progressSteps = useMemo(() => {
+    if (language === 'en-US') {
+      return [
+        'Scanning resume sections and ATS parsing structure...',
+        'Translating & rewriting experiences with action verbs...',
+        'Matching keywords and projects to target role...',
+        'Building A4 layout, Cover Letter & LinkedIn profile...',
+      ];
+    }
+    return [
+      'Auditando estrutura e seções reconhecidas por robôs ATS...',
+      'Reescrevendo experiências com verbos de ação e métricas...',
+      'Alinhando palavras-chave e projetos com a vaga alvo...',
+      'Montando Folha A4, Carta de Apresentação e LinkedIn...',
+    ];
+  }, [language]);
+
+  const currentStepIndex =
+    progress < 30 ? 0 : progress < 60 ? 1 : progress < 84 ? 2 : 3;
 
   // Carrega rascunho e perfis salvos do localStorage
   useEffect(() => {
@@ -197,7 +239,7 @@ export default function Home() {
     showToast('Perfil removido.');
   };
 
-  // Extrai texto do PDF direto no navegador preservando quebras de linha reais e colapsando letras espaçadas
+  // Extrai texto do PDF direto no navegador preservando palavras e quebras de linha reais
   const handlePdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -312,6 +354,7 @@ export default function Home() {
         throw new Error(data.error || 'Falha ao otimizar currículo.');
       }
 
+      setProgress(100);
       setResult(data);
       setActiveTab('preview');
       showToast(
@@ -558,7 +601,9 @@ ${r.skills.join(' • ')}`;
               className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-semibold border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 transition-colors cursor-pointer"
             >
               <Bookmark className="w-4 h-4 text-indigo-600" />
-              <span className="hidden sm:inline">Salvar Perfil ({profiles.length}/{MAX_PROFILES})</span>
+              <span className="hidden sm:inline">
+                Salvar Perfil ({profiles.length}/{MAX_PROFILES})
+              </span>
             </button>
 
             {/* Seletor de Idioma */}
@@ -764,31 +809,53 @@ ${r.skills.join(' • ')}`;
               </div>
 
               {/* Botão Otimizar */}
-              <button
-                onClick={() => handleOptimize(language)}
-                disabled={isOptimizing}
-                className="w-full py-3.5 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 text-white font-semibold text-base shadow-sm shadow-indigo-200 flex items-center justify-center gap-2.5 transition-all cursor-pointer"
-              >
-                {isOptimizing ? (
-                  <>
-                    <RefreshCw className="w-5 h-5 animate-spin" />
-                    <span>
-                      {language === 'en-US'
-                        ? 'Traduzindo e Otimizando (EN-US)...'
-                        : 'Otimizando Currículo com IA...'}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="w-5 h-5" />
-                    <span>
-                      {language === 'en-US'
-                        ? 'Otimizar e Traduzir para Inglês'
-                        : 'Otimizar Currículo com IA'}
-                    </span>
-                  </>
+              <div className="space-y-3">
+                <button
+                  onClick={() => handleOptimize(language)}
+                  disabled={isOptimizing}
+                  className="w-full py-3.5 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-500 text-white font-semibold text-base shadow-sm shadow-indigo-200 flex items-center justify-center gap-2.5 transition-all cursor-pointer"
+                >
+                  {isOptimizing ? (
+                    <>
+                      <RefreshCw className="w-5 h-5 animate-spin" />
+                      <span>
+                        {language === 'en-US'
+                          ? 'Traduzindo e Otimizando (EN-US)...'
+                          : 'Otimizando Currículo com IA...'}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-5 h-5" />
+                      <span>
+                        {language === 'en-US'
+                          ? 'Otimizar e Traduzir para Inglês'
+                          : 'Otimizar Currículo com IA'}
+                      </span>
+                    </>
+                  )}
+                </button>
+
+                {/* Barra de Progresso Ativa */}
+                {isOptimizing && (
+                  <div className="p-3.5 rounded-xl bg-indigo-50/80 border border-indigo-100 space-y-2">
+                    <div className="flex items-center justify-between text-xs font-semibold text-indigo-900">
+                      <span className="truncate pr-2">
+                        {progressSteps[currentStepIndex]}
+                      </span>
+                      <span className="shrink-0 tabular-nums text-indigo-600">
+                        {Math.round(progress)}%
+                      </span>
+                    </div>
+                    <div className="w-full h-2 bg-indigo-200/70 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-indigo-600 rounded-full transition-all duration-300 ease-out"
+                        style={{ width: `${progress}%` }}
+                      />
+                    </div>
+                  </div>
                 )}
-              </button>
+              </div>
             </div>
 
             {/* Card de Score ATS & Diagnóstico */}
@@ -929,19 +996,106 @@ ${r.skills.join(' • ')}`;
           {/* COLUNA DIREITA: Folha A4, Carta/LinkedIn e Edição */}
           <div className="lg:col-span-7 space-y-4">
             {!result ? (
-              <div className="bg-white rounded-2xl border-2 border-dashed border-slate-200 min-h-[560px] flex flex-col items-center justify-center p-8 text-center print:hidden">
-                <div className="w-16 h-16 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mb-4">
-                  <FileText className="w-8 h-8" />
+              isOptimizing ? (
+                <div className="bg-white rounded-2xl border border-indigo-200 shadow-sm min-h-[560px] flex flex-col justify-between p-8 print:hidden">
+                  <div className="space-y-5">
+                    <div className="flex items-center gap-3.5">
+                      <div className="w-12 h-12 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-sm shadow-indigo-200 shrink-0">
+                        <RefreshCw className="w-6 h-6 animate-spin" />
+                      </div>
+                      <div>
+                        <h3 className="text-lg font-bold text-slate-900">
+                          {language === 'en-US'
+                            ? 'Generating your ATS-optimized resume...'
+                            : 'Gerando seu currículo otimizado com IA...'}
+                        </h3>
+                        <p className="text-sm text-slate-500">
+                          Aguarde alguns segundos enquanto estruturamos cada seção
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Barra de progresso principal */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
+                        <span>Progresso da geração</span>
+                        <span className="text-indigo-600 tabular-nums">
+                          {Math.round(progress)}%
+                        </span>
+                      </div>
+                      <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-indigo-600 rounded-full transition-all duration-300 ease-out"
+                          style={{ width: `${progress}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Checklist dinâmico de etapas */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                      {progressSteps.map((stepLabel, idx) => {
+                        const isDone = idx < currentStepIndex;
+                        const isCurrent = idx === currentStepIndex;
+                        return (
+                          <div
+                            key={idx}
+                            className={`flex items-start gap-2.5 p-3 rounded-xl border text-xs font-medium transition-colors ${
+                              isDone
+                                ? 'bg-emerald-50/70 border-emerald-200/80 text-emerald-900'
+                                : isCurrent
+                                  ? 'bg-indigo-50/80 border-indigo-200 text-indigo-950'
+                                  : 'bg-slate-50/70 border-slate-200/60 text-slate-400'
+                            }`}
+                          >
+                            {isDone ? (
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                            ) : isCurrent ? (
+                              <RefreshCw className="w-4 h-4 text-indigo-600 animate-spin shrink-0 mt-0.5" />
+                            ) : (
+                              <span className="w-4 h-4 rounded-full border border-slate-300 shrink-0 mt-0.5" />
+                            )}
+                            <span className="leading-snug">{stepLabel}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Skeleton visual da Folha A4 */}
+                  <div className="mt-6 p-6 rounded-xl border border-slate-200/80 bg-slate-50/60 space-y-4 animate-pulse">
+                    <div className="space-y-2 border-b border-slate-200 pb-4">
+                      <div className="h-5 w-52 bg-slate-200 rounded" />
+                      <div className="h-3.5 w-36 bg-slate-200 rounded" />
+                      <div className="h-3 w-72 bg-slate-200/80 rounded" />
+                    </div>
+                    <div className="space-y-2">
+                      <div className="h-3 w-32 bg-slate-300/80 rounded" />
+                      <div className="h-3 w-full bg-slate-200/80 rounded" />
+                      <div className="h-3 w-5/6 bg-slate-200/80 rounded" />
+                    </div>
+                    <div className="space-y-2 pt-2">
+                      <div className="h-3 w-40 bg-slate-300/80 rounded" />
+                      <div className="h-3 w-full bg-slate-200/80 rounded" />
+                      <div className="h-3 w-4/5 bg-slate-200/80 rounded" />
+                      <div className="h-3 w-11/12 bg-slate-200/80 rounded" />
+                    </div>
+                  </div>
                 </div>
-                <h3 className="text-lg font-bold text-slate-800">
-                  Seu currículo otimizado aparecerá aqui
-                </h3>
-                <p className="text-base text-slate-500 max-w-md mt-2 leading-relaxed">
-                  Cole seu currículo ou importe um PDF ao lado e clique em{' '}
-                  <strong className="text-slate-700">Otimizar Currículo com IA</strong> para gerar
-                  sua folha A4 (PDF/DOCX), carta de apresentação e perfil LinkedIn.
-                </p>
-              </div>
+              ) : (
+                <div className="bg-white rounded-2xl border-2 border-dashed border-slate-200 min-h-[560px] flex flex-col items-center justify-center p-8 text-center print:hidden">
+                  <div className="w-16 h-16 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mb-4">
+                    <FileText className="w-8 h-8" />
+                  </div>
+                  <h3 className="text-lg font-bold text-slate-800">
+                    Seu currículo otimizado aparecerá aqui
+                  </h3>
+                  <p className="text-base text-slate-500 max-w-md mt-2 leading-relaxed">
+                    Cole seu currículo ou importe um PDF ao lado e clique em{' '}
+                    <strong className="text-slate-700">Otimizar Currículo com IA</strong> para gerar
+                    sua folha A4 (PDF/DOCX), carta de apresentação e perfil LinkedIn.
+                  </p>
+                </div>
+              )
             ) : (
               <>
                 {/* Barra de Ferramentas e Abas */}
@@ -1014,17 +1168,26 @@ ${r.skills.join(' • ')}`;
                   </div>
                 </div>
 
-                {/* ABA 1: VISUALIZAÇÃO FOLHA A4 (Sem letter-spacing artificial para leitura 100% ATS) */}
+                {/* ABA 1: VISUALIZAÇÃO FOLHA A4 */}
                 {activeTab === 'preview' && (
                   <div className="relative bg-slate-200/60 p-3 sm:p-6 rounded-2xl border border-slate-200/80 overflow-x-auto print:overflow-visible print:bg-white print:p-0 print:border-none">
                     {isOptimizing && (
-                      <div className="absolute inset-0 z-10 bg-white/75 backdrop-blur-xs rounded-2xl flex flex-col items-center justify-center gap-3 print:hidden">
+                      <div className="absolute inset-0 z-10 bg-white/85 backdrop-blur-xs rounded-2xl flex flex-col items-center justify-center p-6 text-center gap-3 print:hidden">
                         <RefreshCw className="w-8 h-8 text-indigo-600 animate-spin" />
-                        <p className="text-base font-semibold text-slate-800">
+                        <p className="text-base font-bold text-slate-900">
                           {language === 'en-US'
                             ? 'Traduzindo todo o currículo para Inglês (EN-US)...'
-                            : 'Atualizando currículo para Português (PT-BR)...'}
+                            : 'Atualizando currículo otimizado...'}
                         </p>
+                        <p className="text-xs font-medium text-slate-600 max-w-sm">
+                          {progressSteps[currentStepIndex]}
+                        </p>
+                        <div className="w-full max-w-xs h-2 bg-slate-200 rounded-full overflow-hidden mt-1">
+                          <div
+                            className="h-full bg-indigo-600 rounded-full transition-all duration-300 ease-out"
+                            style={{ width: `${progress}%` }}
+                          />
+                        </div>
                       </div>
                     )}
 
