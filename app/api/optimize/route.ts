@@ -1,14 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import {
-  evaluateAtsScore,
-  resumeToPlainText,
-  StructuredResume,
-} from '@/lib/ats-scorer';
+import { evaluateAtsScore, resumeToPlainText } from '@/lib/ats-scorer';
 
 export const maxDuration = 60;
 
 const rateLimitMap = new Map<string, { count: number; timestamp: number }>();
-const LIMIT = 20;
+const LIMIT = 15;
 const WINDOW_MS = 60 * 60 * 1000;
 
 const MODELS = [
@@ -90,18 +86,19 @@ export async function POST(req: NextRequest) {
 
     if (record && now - record.timestamp < WINDOW_MS && record.count >= LIMIT) {
       return NextResponse.json(
-        { error: 'Limite de requisições por hora atingido. Tente novamente mais tarde.' },
+        { error: 'Limite de otimizações por hora atingido. Tente novamente mais tarde.' },
         { status: 429 }
       );
     }
 
-    const {
-      resumeText = '',
-      optimizedResume,
-      jobDescription = '',
-      language = 'pt-BR',
-      mode = 'resume',
-    } = await req.json();
+    const { resumeText, jobDescription = '', language = 'pt-BR' } = await req.json();
+
+    if (!resumeText || resumeText.trim().length < 50) {
+      return NextResponse.json(
+        { error: 'O texto do currículo é muito curto para análise.' },
+        { status: 400 }
+      );
+    }
 
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
@@ -112,91 +109,15 @@ export async function POST(req: NextRequest) {
     }
 
     const validLanguage: 'pt-BR' | 'en-US' = language === 'en-US' ? 'en-US' : 'pt-BR';
-
-    // MODO SOB DEMANDA: Gera apenas Carta de Apresentação e textos do LinkedIn
-    if (mode === 'kit') {
-      const baseResumeText = optimizedResume
-        ? resumeToPlainText(optimizedResume as StructuredResume, validLanguage)
-        : resumeText;
-
-      if (!baseResumeText || baseResumeText.trim().length < 50) {
-        return NextResponse.json(
-          { error: 'Currículo insuficiente para gerar carta e perfil LinkedIn.' },
-          { status: 400 }
-        );
-      }
-
-      const kitLanguageInstruction =
-        validLanguage === 'en-US'
-          ? 'IDIOMA OBRIGATÓRIO: INGLÊS AMERICANO (EN-US). Escreva todos os campos em inglês profissional.'
-          : 'IDIOMA OBRIGATÓRIO: PORTUGUÊS BRASILEIRO (PT-BR). Escreva todos os campos em português profissional.';
-
-      const kitPrompt = `
-Você é um especialista sênior em Recrutamento Técnico e Personal Branding.
-Com base no currículo otimizado e na vaga alvo abaixo, gere materiais de candidatura prontos para uso:
-- "linkedinHeadline": Título estratégico para LinkedIn com palavras-chave da área (máx. 210 caracteres).
-- "linkedinAbout": Texto para a seção "Sobre" do LinkedIn em 1º pessoa, direto e persuasivo (2 parágrafos curtos).
-- "coverLetter": Carta de apresentação / mensagem de abordagem ao recrutador objetiva e personalizada (2 a 3 parágrafos curtos).
-
-${kitLanguageInstruction}
-
-${jobDescription ? `DESCRIÇÃO DA VAGA ALVO:\n${jobDescription}\n` : ''}
-
-CURRÍCULO DO CANDIDATO:
-${baseResumeText}
-
-Retorne APENAS um JSON válido seguindo exatamente esta estrutura:
-{
-  "linkedinHeadline": string,
-  "linkedinAbout": string,
-  "coverLetter": string
-}
-`;
-
-      const kitData = await callGeminiWithRetry(apiKey, kitPrompt);
-      const rawKitText = kitData.candidates?.[0]?.content?.parts?.[0]?.text;
-
-      if (!rawKitText) {
-        throw new Error('Resposta vazia retornada pelo modelo de IA.');
-      }
-
-      const cleanedKitJson = rawKitText
-        .replace(/^```json\s*/i, '')
-        .replace(/```\s*$/i, '')
-        .trim();
-
-      const parsedKit = JSON.parse(cleanedKitJson);
-
-      if (record && now - record.timestamp < WINDOW_MS) {
-        record.count += 1;
-      } else {
-        rateLimitMap.set(ip, { count: 1, timestamp: now });
-      }
-
-      return NextResponse.json({
-        linkedinHeadline: parsedKit.linkedinHeadline || '',
-        linkedinAbout: parsedKit.linkedinAbout || '',
-        coverLetter: parsedKit.coverLetter || '',
-      });
-    }
-
-    // MODO PRINCIPAL: Otimiza exclusivamente o currículo (payload leve e rápido)
-    if (!resumeText || resumeText.trim().length < 50) {
-      return NextResponse.json(
-        { error: 'O texto do currículo é muito curto para análise.' },
-        { status: 400 }
-      );
-    }
-
     const breakdownBefore = evaluateAtsScore(resumeText, jobDescription);
 
     const languageRules =
       validLanguage === 'en-US'
         ? `IDIOMA OBRIGATÓRIO: INGLÊS AMERICANO (EN-US).
-TRADUZA INTEGRALMENTE TODOS OS TEXTOS DO CURRÍCULO PARA INGLÊS PROFISSIONAL (incluindo título, resumo, cargos, bullets, meses/datas como "May 2022 – Present", projetos, cursos e localização como "Brazil"). NÃO deixe nenhuma frase em português dentro de "optimizedResume".
+TRADUZA INTEGRALMENTE TODOS OS TEXTOS DO CURRÍCULO, DA CARTA DE APRESENTAÇÃO ("coverLetter") E DO PERFIL LINKEDIN ("linkedinHeadline", "linkedinAbout") PARA INGLÊS PROFISSIONAL (incluindo cargos, bullets, meses/datas como "May 2022 – Present", cursos e localização como "Brazil"). NÃO deixe nenhuma frase em português nesses campos.
 O array "improvements" deve ficar em português.`
         : `IDIOMA OBRIGATÓRIO: PORTUGUÊS BRASILEIRO (PT-BR).
-Escreva todo o currículo em português profissional e direto.`;
+Escreva todo o currículo, a carta de apresentação e os textos do LinkedIn em português profissional e direto.`;
 
     const prompt = `
 Você é um especialista sênior em Recrutamento Técnico e sistemas ATS (Gupy, Workday, Greenhouse, Lever).
@@ -206,6 +127,7 @@ Reescreva o currículo abaixo otimizado para máxima pontuação em filtros ATS,
 - Preserve todos os números, métricas e indicadores técnicos reais do currículo original.
 - Extraia os projetos relevantes mencionados para "projects" (ou [] se não houver).
 - Liste em "matchedKeywords" as palavras-chave incluídas e em "missingKeywords" até 6 termos relevantes da vaga/mercado ausentes no original.
+- Gere "coverLetter" (2 parágrafos curtos e diretos ao recrutador), "linkedinHeadline" (máx. 200 caracteres) e "linkedinAbout" (1 parágrafo estratégico de 4 a 5 linhas).
 
 ${languageRules}
 
@@ -219,6 +141,9 @@ Retorne APENAS um JSON válido seguindo exatamente esta estrutura:
   "matchedKeywords": string[],
   "missingKeywords": string[],
   "improvements": string[],
+  "coverLetter": string,
+  "linkedinHeadline": string,
+  "linkedinAbout": string,
   "optimizedResume": {
     "fullName": string,
     "title": string,
@@ -284,9 +209,9 @@ Retorne APENAS um JSON válido seguindo exatamente esta estrutura:
       matchedKeywords: parsed.matchedKeywords || [],
       missingKeywords: parsed.missingKeywords || [],
       improvements: parsed.improvements || [],
-      coverLetter: '',
-      linkedinHeadline: '',
-      linkedinAbout: '',
+      coverLetter: parsed.coverLetter || '',
+      linkedinHeadline: parsed.linkedinHeadline || '',
+      linkedinAbout: parsed.linkedinAbout || '',
       optimizedResume: {
         ...parsed.optimizedResume,
         projects: parsed.optimizedResume?.projects || [],

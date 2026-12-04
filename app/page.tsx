@@ -78,7 +78,6 @@ export default function Home() {
   const [activeTab, setActiveTab] = useState<'preview' | 'kit' | 'edit'>('preview');
 
   const [isOptimizing, setIsOptimizing] = useState(false);
-  const [isGeneratingKit, setIsGeneratingKit] = useState(false);
   const [isParsingPdf, setIsParsingPdf] = useState(false);
   const [isExportingDocx, setIsExportingDocx] = useState(false);
   const [pdfFileName, setPdfFileName] = useState('');
@@ -98,7 +97,7 @@ export default function Home() {
 
   const showToast = (msg: string, type: 'success' | 'error' = 'success') => {
     setNotification({ msg, type });
-    setTimeout(() => setNotification(null), 4500);
+    setTimeout(() => setNotification(null), 4000);
   };
 
   // Auditoria ATS instantânea no navegador enquanto o usuário digita ou importa PDF
@@ -268,7 +267,7 @@ export default function Home() {
     }
   };
 
-  // Envia para a rota /api/optimize no modo principal (currículo leve e rápido)
+  // Envia para a rota /api/optimize
   const handleOptimize = async (targetLanguage: 'pt-BR' | 'en-US' = language) => {
     if (!resumeText.trim() || resumeText.trim().length < 50) {
       showToast('Insira um currículo com pelo menos 50 caracteres.', 'error');
@@ -285,7 +284,6 @@ export default function Home() {
           resumeText,
           jobDescription,
           language: targetLanguage,
-          mode: 'resume',
         }),
       });
 
@@ -309,71 +307,6 @@ export default function Home() {
       );
     } finally {
       setIsOptimizing(false);
-    }
-  };
-
-  // Gera Carta de Apresentação e LinkedIn sob demanda apenas quando solicitado
-  const handleGenerateKit = async (
-    currentResult: AnalysisResult | null = result,
-    targetLanguage: 'pt-BR' | 'en-US' = language
-  ) => {
-    if (!currentResult || isGeneratingKit) return;
-
-    setIsGeneratingKit(true);
-
-    try {
-      const response = await fetch('/api/optimize', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          resumeText,
-          optimizedResume: currentResult.optimizedResume,
-          jobDescription,
-          language: targetLanguage,
-          mode: 'kit',
-        }),
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Falha ao gerar carta e textos do LinkedIn.');
-      }
-
-      setResult((prev) =>
-        prev
-          ? {
-              ...prev,
-              coverLetter: data.coverLetter || '',
-              linkedinHeadline: data.linkedinHeadline || '',
-              linkedinAbout: data.linkedinAbout || '',
-            }
-          : null
-      );
-
-      showToast('Carta de apresentação e perfil LinkedIn gerados!');
-    } catch (err: unknown) {
-      showToast(
-        err instanceof Error ? err.message : 'Erro ao gerar materiais complementares.',
-        'error'
-      );
-    } finally {
-      setIsGeneratingKit(false);
-    }
-  };
-
-  // Ao clicar na aba "Carta & LinkedIn", dispara a geração sob demanda caso ainda não exista
-  const handleSelectTab = (tab: 'preview' | 'kit' | 'edit') => {
-    setActiveTab(tab);
-
-    if (
-      tab === 'kit' &&
-      result &&
-      !result.coverLetter &&
-      !result.linkedinAbout &&
-      !isGeneratingKit
-    ) {
-      handleGenerateKit(result, language);
     }
   };
 
@@ -984,7 +917,7 @@ ${r.skills.join(' • ')}`;
                 <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-3.5 flex flex-wrap items-center justify-between gap-3 print:hidden">
                   <div className="flex flex-wrap items-center bg-slate-100 p-1 rounded-xl gap-1">
                     <button
-                      onClick={() => handleSelectTab('preview')}
+                      onClick={() => setActiveTab('preview')}
                       className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold transition-all cursor-pointer ${
                         activeTab === 'preview'
                           ? 'bg-white text-slate-900 shadow-sm'
@@ -995,7 +928,7 @@ ${r.skills.join(' • ')}`;
                       Folha A4
                     </button>
                     <button
-                      onClick={() => handleSelectTab('kit')}
+                      onClick={() => setActiveTab('kit')}
                       className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold transition-all cursor-pointer ${
                         activeTab === 'kit'
                           ? 'bg-white text-slate-900 shadow-sm'
@@ -1006,7 +939,7 @@ ${r.skills.join(' • ')}`;
                       Carta & LinkedIn
                     </button>
                     <button
-                      onClick={() => handleSelectTab('edit')}
+                      onClick={() => setActiveTab('edit')}
                       className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold transition-all cursor-pointer ${
                         activeTab === 'edit'
                           ? 'bg-white text-slate-900 shadow-sm'
@@ -1228,143 +1161,99 @@ ${r.skills.join(' • ')}`;
                   </div>
                 )}
 
-                {/* ABA 2: CARTA DE APRESENTAÇÃO & LINKEDIN (SOB DEMANDA) */}
+                {/* ABA 2: CARTA DE APRESENTAÇÃO & LINKEDIN */}
                 {activeTab === 'kit' && (
                   <div className="space-y-5 print:hidden">
-                    <div className="bg-white rounded-2xl border border-slate-200 px-5 py-3.5 shadow-sm flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <h3 className="text-sm font-bold text-slate-900">
-                          Kit de Candidatura ({language})
+                    {/* Headline LinkedIn */}
+                    <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                          <LinkedInIcon className="w-5 h-5 text-sky-600" />
+                          Título do LinkedIn (Headline)
                         </h3>
-                        <p className="text-xs text-slate-500">
-                          Gerado sob demanda com base no seu currículo otimizado e vaga alvo
-                        </p>
+                        <button
+                          onClick={() =>
+                            copyWithFeedback(
+                              result.linkedinHeadline || result.optimizedResume.title,
+                              'headline',
+                              'Headline do LinkedIn'
+                            )
+                          }
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                        >
+                          {copiedItem === 'headline' ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          <span>{copiedItem === 'headline' ? 'Copiado!' : 'Copiar'}</span>
+                        </button>
                       </div>
-                      <button
-                        onClick={() => handleGenerateKit()}
-                        disabled={isGeneratingKit}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 text-white transition-colors cursor-pointer"
-                      >
-                        <RefreshCw
-                          className={`w-3.5 h-3.5 ${isGeneratingKit ? 'animate-spin' : ''}`}
-                        />
-                        <span>
-                          {isGeneratingKit
-                            ? 'Gerando...'
-                            : result.coverLetter
-                              ? 'Regerar Textos'
-                              : 'Gerar Textos Agora'}
-                        </span>
-                      </button>
+                      <p className="text-sm text-slate-800 bg-slate-50 p-3.5 rounded-xl border border-slate-200/80 font-medium">
+                        {result.linkedinHeadline || result.optimizedResume.title}
+                      </p>
                     </div>
 
-                    {isGeneratingKit ? (
-                      <div className="bg-white rounded-2xl border border-slate-200 p-12 shadow-sm flex flex-col items-center justify-center text-center gap-3">
-                        <RefreshCw className="w-8 h-8 text-indigo-600 animate-spin" />
-                        <p className="text-base font-semibold text-slate-800">
-                          {language === 'en-US'
-                            ? 'Gerando Cover Letter e perfil LinkedIn em Inglês...'
-                            : 'Gerando Carta de Apresentação e perfil LinkedIn...'}
-                        </p>
-                        <p className="text-xs text-slate-500 max-w-sm">
-                          Usando as palavras-chave do seu currículo otimizado para alinhar com os filtros de recrutamento.
-                        </p>
+                    {/* Resumo Sobre LinkedIn */}
+                    <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                          <LinkedInIcon className="w-5 h-5 text-sky-600" />
+                          Seção &ldquo;Sobre&rdquo; do LinkedIn
+                        </h3>
+                        <button
+                          onClick={() =>
+                            copyWithFeedback(
+                              result.linkedinAbout || result.optimizedResume.summary,
+                              'about',
+                              'Resumo do LinkedIn'
+                            )
+                          }
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                        >
+                          {copiedItem === 'about' ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          <span>{copiedItem === 'about' ? 'Copiado!' : 'Copiar'}</span>
+                        </button>
                       </div>
-                    ) : (
-                      <>
-                        {/* Headline LinkedIn */}
-                        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-3">
-                          <div className="flex items-center justify-between">
-                            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                              <LinkedInIcon className="w-5 h-5 text-sky-600" />
-                              Título do LinkedIn (Headline)
-                            </h3>
-                            <button
-                              onClick={() =>
-                                copyWithFeedback(
-                                  result.linkedinHeadline || result.optimizedResume.title,
-                                  'headline',
-                                  'Headline do LinkedIn'
-                                )
-                              }
-                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
-                            >
-                              {copiedItem === 'headline' ? (
-                                <Check className="w-3.5 h-3.5 text-emerald-600" />
-                              ) : (
-                                <Copy className="w-3.5 h-3.5" />
-                              )}
-                              <span>{copiedItem === 'headline' ? 'Copiado!' : 'Copiar'}</span>
-                            </button>
-                          </div>
-                          <p className="text-sm text-slate-800 bg-slate-50 p-3.5 rounded-xl border border-slate-200/80 font-medium">
-                            {result.linkedinHeadline || result.optimizedResume.title}
-                          </p>
-                        </div>
+                      <div className="text-sm text-slate-800 bg-slate-50 p-4 rounded-xl border border-slate-200/80 whitespace-pre-line leading-relaxed">
+                        {result.linkedinAbout || result.optimizedResume.summary}
+                      </div>
+                    </div>
 
-                        {/* Resumo Sobre LinkedIn */}
-                        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-3">
-                          <div className="flex items-center justify-between">
-                            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                              <LinkedInIcon className="w-5 h-5 text-sky-600" />
-                              Seção &ldquo;Sobre&rdquo; do LinkedIn
-                            </h3>
-                            <button
-                              onClick={() =>
-                                copyWithFeedback(
-                                  result.linkedinAbout || result.optimizedResume.summary,
-                                  'about',
-                                  'Resumo do LinkedIn'
-                                )
-                              }
-                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
-                            >
-                              {copiedItem === 'about' ? (
-                                <Check className="w-3.5 h-3.5 text-emerald-600" />
-                              ) : (
-                                <Copy className="w-3.5 h-3.5" />
-                              )}
-                              <span>{copiedItem === 'about' ? 'Copiado!' : 'Copiar'}</span>
-                            </button>
-                          </div>
-                          <div className="text-sm text-slate-800 bg-slate-50 p-4 rounded-xl border border-slate-200/80 whitespace-pre-line leading-relaxed">
-                            {result.linkedinAbout || result.optimizedResume.summary}
-                          </div>
-                        </div>
-
-                        {/* Carta de Apresentação */}
-                        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-3">
-                          <div className="flex items-center justify-between">
-                            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                              <Mail className="w-5 h-5 text-indigo-600" />
-                              Carta de Apresentação / Mensagem ao Recrutador
-                            </h3>
-                            <button
-                              onClick={() =>
-                                copyWithFeedback(
-                                  result.coverLetter || '',
-                                  'cover',
-                                  'Carta de apresentação'
-                                )
-                              }
-                              disabled={!result.coverLetter}
-                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 disabled:opacity-40 text-indigo-700 cursor-pointer"
-                            >
-                              {copiedItem === 'cover' ? (
-                                <Check className="w-3.5 h-3.5 text-emerald-600" />
-                              ) : (
-                                <Copy className="w-3.5 h-3.5" />
-                              )}
-                              <span>{copiedItem === 'cover' ? 'Copiado!' : 'Copiar Carta'}</span>
-                            </button>
-                          </div>
-                          <div className="text-sm text-slate-800 bg-slate-50 p-4 rounded-xl border border-slate-200/80 whitespace-pre-line leading-relaxed">
-                            {result.coverLetter ||
-                              'Clique em "Gerar Textos Agora" acima para criar sua carta de apresentação.'}
-                          </div>
-                        </div>
-                      </>
-                    )}
+                    {/* Carta de Apresentação */}
+                    <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                          <Mail className="w-5 h-5 text-indigo-600" />
+                          Carta de Apresentação / Mensagem ao Recrutador
+                        </h3>
+                        <button
+                          onClick={() =>
+                            copyWithFeedback(
+                              result.coverLetter || '',
+                              'cover',
+                              'Carta de apresentação'
+                            )
+                          }
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 cursor-pointer"
+                        >
+                          {copiedItem === 'cover' ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          <span>{copiedItem === 'cover' ? 'Copiado!' : 'Copiar Carta'}</span>
+                        </button>
+                      </div>
+                      <div className="text-sm text-slate-800 bg-slate-50 p-4 rounded-xl border border-slate-200/80 whitespace-pre-line leading-relaxed">
+                        {result.coverLetter ||
+                          'Clique em Otimizar Currículo com IA para gerar uma carta de apresentação personalizada.'}
+                      </div>
+                    </div>
                   </div>
                 )}
 
