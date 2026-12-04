@@ -7,72 +7,124 @@ const rateLimitMap = new Map<string, { count: number; timestamp: number }>();
 const LIMIT = 15;
 const WINDOW_MS = 60 * 60 * 1000;
 
-const MODELS = [
-  'gemini-2.5-flash',
+const PRIMARY_MODELS = [
   'gemini-3.5-flash-lite',
-  'gemini-2.5-flash-lite',
   'gemini-3.8-flash',
+  'gemini-3.5-flash',
 ];
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+async function discoverFlashModels(apiKey: string): Promise<string[]> {
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`,
+      { signal: AbortSignal.timeout(8000) }
+    );
+    if (!res.ok) return [];
+
+    const data = await res.json();
+    const models: Array<{ name?: string; supportedGenerationMethods?: string[] }> =
+      data.models || [];
+
+    return models
+      .filter(
+        (m) =>
+          m.name &&
+          m.supportedGenerationMethods?.includes('generateContent') &&
+          /flash/i.test(m.name) &&
+          !/image|audio|tts|embedding|thinking/i.test(m.name)
+      )
+      .map((m) => m.name!.replace(/^models\//, ''));
+  } catch {
+    return [];
+  }
+}
+
+async function tryGenerateWithModel(
+  apiKey: string,
+  model: string,
+  prompt: string
+): Promise<{ ok: true; data: unknown } | { ok: false; status: number; reason: string }> {
+  try {
+    console.log(`[ATS] Tentando modelo: ${model}...`);
+
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(25000),
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.25,
+            responseMimeType: 'application/json',
+          },
+        }),
+      }
+    );
+
+    if (response.ok) {
+      console.log(`[ATS] Sucesso com ${model}.`);
+      return { ok: true, data: await response.json() };
+    }
+
+    const errBody = await response.text();
+    console.warn(`[ATS] ${model} falhou [${response.status}]:`, errBody);
+    return { ok: false, status: response.status, reason: `HTTP ${response.status}` };
+  } catch (err: unknown) {
+    if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+      console.warn(`[ATS] Timeout (25s) em ${model}.`);
+      return { ok: false, status: 504, reason: 'Timeout 25s' };
+    }
+    console.warn(`[ATS] Erro de rede em ${model}:`, err);
+    return { ok: false, status: 502, reason: 'Erro de rede' };
+  }
+}
+
 async function callGeminiWithRetry(apiKey: string, prompt: string) {
   const attemptsLog: string[] = [];
+  const tried = new Set<string>();
 
-  for (let i = 0; i < MODELS.length; i++) {
-    const model = MODELS[i];
-    try {
-      console.log(`[ATS] Tentativa ${i + 1}/${MODELS.length} com modelo: ${model}...`);
+  // 1. Tenta primeiro os modelos principais da linha 3.x
+  for (let i = 0; i < PRIMARY_MODELS.length; i++) {
+    const model = PRIMARY_MODELS[i];
+    tried.add(model);
 
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: AbortSignal.timeout(25000),
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: {
-              temperature: 0.25,
-              responseMimeType: 'application/json',
-            },
-          }),
-        }
-      );
+    const res = await tryGenerateWithModel(apiKey, model, prompt);
+    if (res.ok) return res.data;
 
-      if (response.ok) {
-        console.log(`[ATS] Sucesso com ${model}.`);
-        return await response.json();
-      }
-
-      const errBody = await response.text();
-      console.warn(`[ATS] ${model} falhou [${response.status}]:`, errBody);
-      attemptsLog.push(`${model}: HTTP ${response.status}`);
-
-      if (response.status === 400 || response.status === 403) {
-        throw new Error(`API_AUTH_ERROR:${response.status}`);
-      }
-
-      if (i < MODELS.length - 1) {
-        await sleep(1000 * (i + 1));
-      }
-    } catch (err: unknown) {
-      if (err instanceof Error && err.message.startsWith('API_AUTH_ERROR')) {
-        throw err;
-      }
-
-      if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
-        console.warn(`[ATS] Timeout (25s) em ${model}. Tentando próximo modelo...`);
-        attemptsLog.push(`${model}: Timeout 25s`);
-        continue;
-      }
-
-      console.warn(`[ATS] Falha de conexão em ${model}:`, err);
-      attemptsLog.push(`${model}: Erro de rede`);
-      if (i < MODELS.length - 1) {
-        await sleep(1000 * (i + 1));
-      }
+    if (res.status === 400 || res.status === 403) {
+      throw new Error(`API_AUTH_ERROR:${res.status}`);
     }
+
+    attemptsLog.push(`${model}: ${res.reason}`);
+    if (i < PRIMARY_MODELS.length - 1) {
+      await sleep(700);
+    }
+  }
+
+  // 2. Se os principais estiverem em 503/404, descobre modelos Flash ativos na chave
+  const discovered = await discoverFlashModels(apiKey);
+  const extraModels = discovered.filter((m) => !tried.has(m)).slice(0, 3);
+
+  for (const model of extraModels) {
+    tried.add(model);
+    await sleep(700);
+
+    const res = await tryGenerateWithModel(apiKey, model, prompt);
+    if (res.ok) return res.data;
+
+    attemptsLog.push(`${model}: ${res.reason}`);
+  }
+
+  // 3. Última retentativa no primeiro modelo ativo caso tenha sido apenas pico momentâneo de 503
+  if (attemptsLog.some((log) => log.includes('503'))) {
+    await sleep(1500);
+    const retryRes = await tryGenerateWithModel(apiKey, PRIMARY_MODELS[0], prompt);
+    if (retryRes.ok) return retryRes.data;
+    attemptsLog.push(`${PRIMARY_MODELS[0]} (retry): ${retryRes.reason}`);
   }
 
   throw new Error(`ALL_MODELS_FAILED|${attemptsLog.join(' | ')}`);
@@ -178,8 +230,9 @@ Retorne APENAS um JSON válido seguindo exatamente esta estrutura:
 }
 `;
 
-    const data = await callGeminiWithRetry(apiKey, prompt);
-    const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const data: any = await callGeminiWithRetry(apiKey, prompt);
+    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
 
     if (!rawText) {
       throw new Error('Resposta vazia retornada pelo modelo de IA.');
