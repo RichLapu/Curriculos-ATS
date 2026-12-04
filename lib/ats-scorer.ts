@@ -43,8 +43,9 @@ function stripAccents(str: string): string {
 }
 
 function collapseSpacedLetters(str: string): string {
-  return str.replace(/\b(?:[A-ZÀ-Ú][ \t]){2,}[A-ZÀ-Ú]\b/g, (match) =>
-    match.replace(/[ \t]/g, '')
+  return str.replace(
+    /(?<![\p{L}])(?:[\p{Lu}][ \t]){2,}[\p{Lu}](?![\p{L}])/gu,
+    (match) => match.replace(/[ \t]/g, '')
   );
 }
 

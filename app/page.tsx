@@ -231,32 +231,44 @@ export default function Home() {
         const content = await page.getTextContent();
 
         let lastY: number | null = null;
+        let lastEndX: number | null = null;
         let pageText = '';
 
         for (const item of content.items) {
-          if (!('str' in item)) continue;
+          if (!('str' in item) || !item.str) continue;
+          const currentX = 'transform' in item ? item.transform[4] : null;
           const currentY = 'transform' in item ? item.transform[5] : null;
+          const itemWidth =
+            'width' in item && typeof item.width === 'number' ? item.width : 0;
 
           if (lastY !== null && currentY !== null && Math.abs(currentY - lastY) > 4) {
             pageText += '\n';
+            lastEndX = null;
           } else if (
             pageText.length > 0 &&
             !pageText.endsWith('\n') &&
-            !pageText.endsWith(' ')
+            !pageText.endsWith(' ') &&
+            !item.str.startsWith(' ')
           ) {
-            pageText += ' ';
+            const gap =
+              currentX !== null && lastEndX !== null ? currentX - lastEndX : 3;
+            if (gap > 1.8) {
+              pageText += ' ';
+            }
           }
 
           pageText += item.str;
           if (currentY !== null) lastY = currentY;
+          if (currentX !== null) lastEndX = currentX + itemWidth;
         }
 
         extractedText += pageText + '\n\n';
       }
 
       const cleanedExtracted = extractedText
-        .replace(/\b(?:[A-ZÀ-Ú][ \t]){2,}[A-ZÀ-Ú]\b/g, (match) =>
-          match.replace(/[ \t]/g, '')
+        .replace(
+          /(?<![\p{L}])(?:[\p{Lu}][ \t]){2,}[\p{Lu}](?![\p{L}])/gu,
+          (match) => match.replace(/[ \t]/g, '')
         )
         .trim();
 
