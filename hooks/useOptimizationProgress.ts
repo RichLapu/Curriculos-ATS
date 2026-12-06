@@ -1,21 +1,44 @@
 import { useEffect, useState } from 'react';
 
 const TICK_MS = 300;
-const START = 10;
-const CEILING = 95;
-const TIME_CONSTANT_MS = 6000;
 
 /**
- * Progresso visual assintótico: avança rápido no início e desacelera perto de 95%,
- * já que a API não informa o andamento real. Recebe o instante de início
- * (ou null quando ocioso) e deriva o valor do tempo decorrido.
+ * Curva assintótica usada enquanto a IA ainda não começou a responder
+ * (não há progresso real para medir nessa fase).
  */
 export function progressAt(elapsedMs: number): number {
   const t = Math.max(0, elapsedMs);
-  return START + (CEILING - START) * (1 - Math.exp(-t / TIME_CONSTANT_MS));
+  return 10 + 85 * (1 - Math.exp(-t / 6000));
 }
 
-export function useOptimizationProgress(startedAt: number | null) {
+export type StreamPhase = 'resume' | 'keywords' | 'done';
+
+/**
+ * Progresso real a partir do stream: antes do primeiro trecho, avança pelo tempo
+ * (até ~28%); depois, pela quantidade de texto recebida em relação ao esperado.
+ */
+export function computeProgress(
+  elapsedMs: number,
+  streamedChars: number,
+  expectedChars: number,
+  phase: StreamPhase
+): { progress: number; stepIndex: number } {
+  if (streamedChars === 0) {
+    return { progress: Math.min(28, progressAt(elapsedMs)), stepIndex: 0 };
+  }
+  const ratio = Math.min(1, streamedChars / Math.max(1, expectedChars));
+  const byPhase = phase === 'done' ? 88 : phase === 'keywords' ? 78 : 30;
+  const progress = Math.min(97, Math.max(byPhase, 30 + 62 * ratio));
+  const stepIndex = phase === 'resume' ? 1 : phase === 'keywords' ? 2 : 3;
+  return { progress, stepIndex };
+}
+
+export function useOptimizationProgress(
+  startedAt: number | null,
+  streamedChars: number,
+  expectedChars: number,
+  phase: StreamPhase
+) {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -25,23 +48,5 @@ export function useOptimizationProgress(startedAt: number | null) {
   }, [startedAt]);
 
   if (startedAt === null) return { progress: 0, stepIndex: 0 };
-
-  const progress = progressAt(now - startedAt);
-  const stepIndex = progress < 30 ? 0 : progress < 60 ? 1 : progress < 84 ? 2 : 3;
-  return { progress, stepIndex };
+  return computeProgress(now - startedAt, streamedChars, expectedChars, phase);
 }
-
-export const PROGRESS_STEPS: Record<'pt-BR' | 'en-US', string[]> = {
-  'pt-BR': [
-    'Auditando estrutura e seções reconhecidas por robôs ATS...',
-    'Reescrevendo experiências com verbos de ação e métricas...',
-    'Alinhando palavras-chave e projetos com a vaga alvo...',
-    'Montando Folha A4, Carta de Apresentação e LinkedIn...',
-  ],
-  'en-US': [
-    'Scanning resume sections and ATS parsing structure...',
-    'Translating & rewriting experiences with action verbs...',
-    'Matching keywords and projects to target role...',
-    'Building A4 layout, Cover Letter & LinkedIn profile...',
-  ],
-};

@@ -1,7 +1,9 @@
 import { AlertTriangle, CheckCircle2, X } from 'lucide-react';
 import type { ToastState } from '@/hooks/useToast';
+import { useI18n } from '@/lib/i18n/context';
 
 export function Toast({ toast, onDismiss }: { toast: ToastState | null; onDismiss: () => void }) {
+  const { m } = useI18n();
   return (
     // A região fica sempre montada para que leitores de tela anunciem cada nova mensagem.
     <div aria-live="polite" role="status" className="fixed bottom-5 right-5 z-50 print:hidden">
@@ -23,7 +25,7 @@ export function Toast({ toast, onDismiss }: { toast: ToastState | null; onDismis
           <button
             type="button"
             onClick={onDismiss}
-            aria-label="Fechar notificação"
+            aria-label={m.toast.close}
             className="p-1 rounded-md opacity-70 hover:opacity-100 cursor-pointer"
           >
             <X className="w-4 h-4" aria-hidden="true" />

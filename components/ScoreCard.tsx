@@ -1,22 +1,24 @@
+import { useMemo } from 'react';
 import { AlertTriangle, Award, Check, Target } from 'lucide-react';
-import { SCORE_MAX } from '@/lib/ats-scorer';
-import type { AnalysisResult, AtsScoreBreakdown } from '@/lib/resume-types';
+import { analyzeResume, SCORE_MAX } from '@/lib/ats-scorer';
+import { getSuggestions } from '@/lib/ats-suggestions';
+import { useI18n } from '@/lib/i18n/context';
+import type { Messages } from '@/lib/i18n/messages';
+import { resumeToPlainText } from '@/lib/resume-text';
+import type { AnalysisResult, AtsScoreBreakdown, Language } from '@/lib/resume-types';
+import { SuggestionsList } from './SuggestionsList';
 
-function scoreTone(score: number) {
-  if (score >= 80) return { text: 'text-emerald-600', bar: 'bg-emerald-500', label: 'Bem estruturado' };
-  if (score >= 60) return { text: 'text-amber-600', bar: 'bg-amber-500', label: 'Risco moderado' };
-  return { text: 'text-rose-600', bar: 'bg-rose-500', label: 'Alto risco' };
+function scoreTone(score: number, m: Messages) {
+  if (score >= 80) return { text: 'text-emerald-600', bar: 'bg-emerald-500', label: m.score.good };
+  if (score >= 60) return { text: 'text-amber-600', bar: 'bg-amber-500', label: m.score.moderate };
+  return { text: 'text-rose-600', bar: 'bg-rose-500', label: m.score.high };
 }
 
-const PILLARS: { key: keyof typeof SCORE_MAX; label: string }[] = [
-  { key: 'contact', label: 'Contato e links' },
-  { key: 'sections', label: 'Seções padrão' },
-  { key: 'impactAndVerbs', label: 'Verbos de ação e métricas' },
-  { key: 'keywords', label: 'Palavras-chave' },
-];
+const PILLARS = ['contact', 'sections', 'impactAndVerbs', 'keywords'] as const;
 
 function ScoreBox({ title, score, highlight }: { title: string; score: number; highlight?: boolean }) {
-  const tone = scoreTone(score);
+  const { m } = useI18n();
+  const tone = scoreTone(score, m);
   return (
     <div
       className={`p-4 rounded-xl border ${
@@ -24,41 +26,37 @@ function ScoreBox({ title, score, highlight }: { title: string; score: number; h
       }`}
     >
       <div className="text-sm text-slate-700 font-medium">{title}</div>
-      <div className="mt-1.5 flex items-baseline gap-2">
+      <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2">
         <span className={`text-3xl font-extrabold ${tone.text}`}>{score}%</span>
         <span className="text-xs font-medium text-slate-500">{tone.label}</span>
       </div>
       <div className="w-full bg-slate-200 h-2 rounded-full mt-3 overflow-hidden" aria-hidden="true">
-        <div
-          className={`h-full rounded-full transition-all duration-500 ${tone.bar}`}
-          style={{ width: `${score}%` }}
-        />
+        <div className={`h-full rounded-full transition-all duration-500 ${tone.bar}`} style={{ width: `${score}%` }} />
       </div>
     </div>
   );
 }
 
 function Breakdown({ before, after }: { before: AtsScoreBreakdown; after: AtsScoreBreakdown }) {
+  const { m } = useI18n();
   return (
     <table className="w-full text-sm">
-      <caption className="text-left text-sm font-semibold text-slate-700 mb-2">
-        Detalhamento por pilar
-      </caption>
+      <caption className="text-left text-sm font-semibold text-slate-700 mb-2">{m.score.breakdown}</caption>
       <thead className="sr-only">
         <tr>
-          <th>Pilar</th>
-          <th>Antes</th>
-          <th>Depois</th>
+          <th>{m.score.pillar}</th>
+          <th>{m.score.before}</th>
+          <th>{m.score.after}</th>
         </tr>
       </thead>
       <tbody>
-        {PILLARS.map(({ key, label }) => {
+        {PILLARS.map((key) => {
           const max = SCORE_MAX[key];
           const diff = after[key] - before[key];
           return (
             <tr key={key} className="border-t border-slate-100">
               <th scope="row" className="py-1.5 text-left font-normal text-slate-600">
-                {label}
+                {m.score.pillars[key]}
               </th>
               <td className="py-1.5 text-right tabular-nums text-slate-500">
                 {before[key]}/{max}
@@ -79,43 +77,55 @@ function Breakdown({ before, after }: { before: AtsScoreBreakdown; after: AtsSco
   );
 }
 
-export function ScoreCard({ result }: { result: AnalysisResult }) {
+interface ScoreCardProps {
+  result: AnalysisResult;
+  language: Language;
+  jobDescription: string;
+}
+
+export function ScoreCard({ result, language, jobDescription }: ScoreCardProps) {
+  const { m } = useI18n();
+
+  // Dicas recalculadas sobre a versão otimizada (inclusive após edições manuais)
+  const remaining = useMemo(() => {
+    const { checks } = analyzeResume(resumeToPlainText(result.optimizedResume, language), jobDescription);
+    return getSuggestions(checks, jobDescription.trim().length > 0).filter((s) => s.id !== 'noJobDescription');
+  }, [result.optimizedResume, language, jobDescription]);
+
   return (
     <section
       aria-labelledby="score-heading"
+      data-testid="score-card"
       className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-6 space-y-5"
     >
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <h2 id="score-heading" className="text-base font-bold text-slate-900 flex items-center gap-2">
           <Target className="w-5 h-5 text-emerald-600" aria-hidden="true" />
-          Score de Compatibilidade ATS
+          {m.score.heading}
         </h2>
         <span
           className="text-xs font-semibold uppercase tracking-wider text-slate-500 bg-slate-100 px-2.5 py-1 rounded-md"
-          title="Calculado por regras determinísticas, sem IA"
+          title={m.score.deterministicTitle}
         >
-          Determinístico
+          {m.score.deterministic}
         </span>
       </div>
 
       <div className="grid grid-cols-2 gap-4">
-        <ScoreBox title="Currículo Original" score={result.atsScoreBefore} />
-        <ScoreBox title="Versão Otimizada" score={result.atsScoreAfter} highlight />
+        <ScoreBox title={m.score.original} score={result.atsScoreBefore} />
+        <ScoreBox title={m.score.optimized} score={result.atsScoreAfter} highlight />
       </div>
 
       {result.breakdownBefore && result.breakdownAfter && (
         <Breakdown before={result.breakdownBefore} after={result.breakdownAfter} />
       )}
 
-      <p className="text-xs text-slate-500 leading-relaxed">
-        A pontuação é uma heurística própria (contato, seções, verbos/métricas e aderência à vaga),
-        não a nota oficial de nenhum ATS. Use-a para comparar versões do seu currículo.
-      </p>
+      <p className="text-xs text-slate-500 leading-relaxed">{m.score.disclaimer}</p>
 
       {result.matchedKeywords.length > 0 && (
         <div>
           <h3 className="text-sm font-semibold text-slate-700 mb-2.5">
-            Palavras-chave incluídas ({result.matchedKeywords.length}):
+            {m.score.matched(result.matchedKeywords.length)}
           </h3>
           <ul className="flex flex-wrap gap-2">
             {result.matchedKeywords.map((kw, idx) => (
@@ -135,11 +145,9 @@ export function ScoreCard({ result }: { result: AnalysisResult }) {
         <div className="pt-3 border-t border-slate-100">
           <h3 className="text-sm font-semibold text-amber-800 mb-2 flex items-center gap-1.5">
             <AlertTriangle className="w-4 h-4 text-amber-600" aria-hidden="true" />
-            Lacunas sugeridas para avaliar ({result.missingKeywords.length}):
+            {m.score.missing(result.missingKeywords.length)}
           </h3>
-          <p className="text-xs text-slate-500 mb-2.5">
-            Termos relevantes da vaga/mercado ausentes no texto original (adicione só se tiver domínio):
-          </p>
+          <p className="text-xs text-slate-500 mb-2.5">{m.score.missingHint}</p>
           <ul className="flex flex-wrap gap-2">
             {result.missingKeywords.map((kw, idx) => (
               <li
@@ -157,7 +165,7 @@ export function ScoreCard({ result }: { result: AnalysisResult }) {
         <div className="pt-4 border-t border-slate-100">
           <h3 className="text-sm font-semibold text-slate-700 mb-3 flex items-center gap-2">
             <Award className="w-4 h-4 text-indigo-600" aria-hidden="true" />
-            Ajustes Estruturais Realizados:
+            {m.score.improvements}
           </h3>
           <ul className="space-y-2.5">
             {result.improvements.map((tip, idx) => (
@@ -169,6 +177,10 @@ export function ScoreCard({ result }: { result: AnalysisResult }) {
           </ul>
         </div>
       )}
+
+      <div className="pt-4 border-t border-slate-100">
+        <SuggestionsList suggestions={remaining} title={m.tips.afterHeading} limit={4} />
+      </div>
     </section>
   );
 }

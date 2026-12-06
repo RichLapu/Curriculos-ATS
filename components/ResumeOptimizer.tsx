@@ -1,11 +1,17 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
-import { evaluateAtsScore } from '@/lib/ats-scorer';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { track } from '@vercel/analytics';
+import { ApiError, generateKit, optimizeResume } from '@/lib/api-client';
+import { extractJobTerms, matchTerms } from '@/lib/ats-scorer';
+import { detectImportKind, extractTextFromFile } from '@/lib/file-extractor';
+import { useI18n } from '@/lib/i18n/context';
 import { LIMITS } from '@/lib/limits';
+import { parsePartialJson } from '@/lib/partial-json';
+import { streamPhase, toPartialResume } from '@/lib/partial-resume';
 import { resumeToPlainText } from '@/lib/resume-text';
 import type { AnalysisResult, Language, StructuredResume } from '@/lib/resume-types';
+import { SAMPLE_INPUT } from '@/lib/sample-data';
 import {
   clearDraft,
   loadDraft,
@@ -16,24 +22,35 @@ import {
   type SavedProfile,
 } from '@/lib/storage';
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
-import { PROGRESS_STEPS, useOptimizationProgress } from '@/hooks/useOptimizationProgress';
+import { useOptimizationProgress, type StreamPhase } from '@/hooks/useOptimizationProgress';
 import { useToast } from '@/hooks/useToast';
 import { AppHeader } from './AppHeader';
-import { CandidateKit } from './CandidateKit';
-import { ProgressBar } from './ProgressBar';
+import { CandidateKit, type CopyKind } from './CandidateKit';
+import { ChangesView } from './ChangesView';
+import { KeywordCoverage } from './KeywordCoverage';
 import { ResumeEditor } from './ResumeEditor';
 import { ResumeInputCard } from './ResumeInputCard';
 import { ResumePreview } from './ResumePreview';
-import { EmptyResult, GeneratingResult } from './ResultPlaceholder';
+import { EmptyResult, GeneratingHeader, SheetSkeleton } from './ResultPlaceholder';
 import { ResultToolbar, type ResultTab } from './ResultToolbar';
 import { ScoreCard } from './ScoreCard';
 import { Toast } from './Toast';
+
+interface StreamState {
+  chars: number;
+  partial: StructuredResume | null;
+  phase: StreamPhase;
+}
+
+const EMPTY_STREAM: StreamState = { chars: 0, partial: null, phase: 'resume' };
 
 /**
  * Estado e orquestração do app. Renderizado apenas no cliente (ver ClientApp),
  * o que permite ler o localStorage já no estado inicial, sem efeitos de hidratação.
  */
 export default function ResumeOptimizer() {
+  const { m } = useI18n();
+
   const [initialDraft] = useState(loadDraft);
   const [resumeText, setResumeText] = useState(initialDraft.resumeText);
   const [jobDescription, setJobDescription] = useState(initialDraft.jobDescription);
@@ -43,33 +60,61 @@ export default function ResumeOptimizer() {
 
   const [activeTab, setActiveTab] = useState<ResultTab>('preview');
   const [optimizingSince, setOptimizingSince] = useState<number | null>(null);
+  const [stream, setStream] = useState<StreamState>(EMPTY_STREAM);
   const [isParsingFile, setIsParsingFile] = useState(false);
   const [isExportingDocx, setIsExportingDocx] = useState(false);
+  const [isGeneratingKit, setIsGeneratingKit] = useState(false);
+  const [highlightKeywords, setHighlightKeywords] = useState(true);
   const [fileName, setFileName] = useState('');
+
+  const rawStream = useRef('');
+  const frame = useRef<number | null>(null);
 
   const { toast, showToast, dismiss } = useToast();
   const { copiedKey, copy } = useCopyToClipboard();
-  const { progress, stepIndex } = useOptimizationProgress(optimizingSince);
 
   const isOptimizing = optimizingSince !== null;
-  const steps = PROGRESS_STEPS[language];
-
-  // Auditoria ATS instantânea enquanto o usuário digita ou importa um PDF
-  const liveScore = useMemo(
-    () => evaluateAtsScore(resumeText, jobDescription),
-    [resumeText, jobDescription]
+  // Tamanho esperado da resposta: o currículo reescrito + chaves JSON e listas finais
+  const expectedChars = Math.round(resumeText.length * 1.4) + 1500;
+  const { progress, stepIndex } = useOptimizationProgress(
+    optimizingSince,
+    stream.chars,
+    expectedChars,
+    stream.phase
   );
+
+  const resultLanguage = result?.language ?? language;
 
   // Persiste o rascunho automaticamente no navegador (sistema externo → efeito sem setState)
   useEffect(() => {
     saveDraft({ resumeText, jobDescription, language, result });
   }, [resumeText, jobDescription, language, result]);
 
+  useEffect(() => () => {
+    if (frame.current !== null) cancelAnimationFrame(frame.current);
+  }, []);
+
+  // Cobertura dos termos da vaga na versão otimizada (recalcula após edições manuais)
+  const coverage = useMemo(() => {
+    if (!result) return { matched: [], missing: [] };
+    const terms = extractJobTerms(jobDescription);
+    return matchTerms(resumeToPlainText(result.optimizedResume, resultLanguage), terms);
+  }, [result, jobDescription, resultLanguage]);
+
+  const describeError = useCallback(
+    (err: unknown) => {
+      if (err instanceof ApiError) {
+        return err.code in m.errors ? m.errors[err.code as keyof typeof m.errors] : err.message;
+      }
+      return m.toast.unexpected;
+    },
+    [m]
+  );
+
   const handleFile = async (file: File) => {
-    const isTxt = file.name.toLowerCase().endsWith('.txt') || file.type === 'text/plain';
-    const isPdf = file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf';
-    if (!isTxt && !isPdf) {
-      showToast('Envie um arquivo .PDF ou .TXT válido.', 'error');
+    const kind = detectImportKind(file);
+    if (!kind) {
+      showToast(m.toast.invalidFile, 'error');
       return;
     }
 
@@ -78,66 +123,81 @@ export default function ResumeOptimizer() {
     setResult(null);
 
     try {
-      let text: string;
-      if (isTxt) {
-        text = (await file.text()).trim();
-      } else {
-        const { extractTextFromPdf } = await import('@/lib/pdf-extractor');
-        text = await extractTextFromPdf(file);
-      }
-
+      let text = await extractTextFromFile(file, kind);
       if (!text) {
-        showToast('Não foi possível extrair texto deste arquivo. É um PDF escaneado (imagem)?', 'error');
+        showToast(m.toast.noText, 'error');
         return;
       }
 
       if (text.length > LIMITS.resumeMax) {
         text = text.slice(0, LIMITS.resumeMax);
-        showToast('Arquivo muito longo: o texto foi truncado no limite permitido.', 'error');
+        showToast(m.toast.truncated, 'error');
       } else {
-        showToast(`"${file.name}" importado com sucesso!`);
+        showToast(m.toast.imported(file.name));
       }
       setResumeText(text);
+      track('file_imported', { kind });
     } catch (err) {
-      console.error('[pdf] falha na extração', err);
-      showToast('Erro ao ler o arquivo. Tente colar o texto manualmente.', 'error');
+      console.error('[import] falha na extração', err);
+      showToast(m.toast.readError, 'error');
     } finally {
       setIsParsingFile(false);
     }
   };
 
+  /** Atualiza a prévia no máximo uma vez por quadro, mesmo com muitos trechos chegando. */
+  const scheduleStreamUpdate = () => {
+    if (frame.current !== null) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null;
+      const parsed = parsePartialJson(rawStream.current);
+      setStream({
+        chars: rawStream.current.length,
+        partial: toPartialResume(parsed),
+        phase: streamPhase(parsed),
+      });
+    });
+  };
+
   const optimize = async (targetLanguage: Language): Promise<boolean> => {
     if (resumeText.trim().length < LIMITS.resumeMin) {
-      showToast(`Insira um currículo com pelo menos ${LIMITS.resumeMin} caracteres.`, 'error');
+      showToast(m.toast.tooShort(LIMITS.resumeMin), 'error');
       return false;
     }
 
+    rawStream.current = '';
+    setStream(EMPTY_STREAM);
     setOptimizingSince(Date.now());
+    const startedAt = performance.now();
+
     try {
-      const response = await fetch('/api/optimize', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ resumeText, jobDescription, language: targetLanguage }),
+      const data = await optimizeResume({ resumeText, jobDescription, language: targetLanguage }, (text) => {
+        rawStream.current += text;
+        scheduleStreamUpdate();
       });
 
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(data.error || 'Falha ao otimizar currículo.');
-      }
-
-      setResult(data as AnalysisResult);
+      setResult({ ...data, language: targetLanguage });
       setActiveTab('preview');
-      showToast(
-        targetLanguage === 'en-US'
-          ? 'Currículo traduzido e otimizado para EN-US!'
-          : 'Currículo otimizado para o padrão ATS!'
-      );
+      showToast(targetLanguage === 'en-US' ? m.toast.optimizedEn : m.toast.optimized);
+      track('optimize_success', {
+        language: targetLanguage,
+        scoreBefore: data.atsScoreBefore,
+        scoreAfter: data.atsScoreAfter,
+        hasJob: jobDescription.trim().length > 0,
+        seconds: Math.round((performance.now() - startedAt) / 1000),
+      });
       return true;
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Erro inesperado ao otimizar.', 'error');
+      showToast(describeError(err), 'error');
+      track('optimize_error', { code: err instanceof ApiError ? err.code : 'UNKNOWN' });
       return false;
     } finally {
+      if (frame.current !== null) {
+        cancelAnimationFrame(frame.current);
+        frame.current = null;
+      }
       setOptimizingSince(null);
+      setStream(EMPTY_STREAM);
     }
   };
 
@@ -153,32 +213,61 @@ export default function ResumeOptimizer() {
     }
   };
 
+  const handleGenerateKit = async () => {
+    if (!result) return;
+    setIsGeneratingKit(true);
+    try {
+      const kit = await generateKit({
+        resume: result.optimizedResume,
+        jobDescription,
+        language: resultLanguage,
+      });
+      setResult((prev) => (prev ? { ...prev, kit } : prev));
+      showToast(m.toast.kitOk);
+      track('kit_generated', { language: resultLanguage });
+    } catch (err) {
+      showToast(describeError(err), 'error');
+    } finally {
+      setIsGeneratingKit(false);
+    }
+  };
+
+  const handleLoadExample = () => {
+    const sample = SAMPLE_INPUT[language];
+    setResumeText(sample.resume);
+    setJobDescription(sample.job);
+    setResult(null);
+    setFileName('');
+    showToast(m.toast.exampleLoaded);
+    track('example_loaded', { language });
+  };
+
   const handleReset = () => {
     clearDraft();
     setResumeText('');
     setJobDescription('');
     setResult(null);
     setFileName('');
-    showToast('Rascunho atual limpo.');
+    showToast(m.toast.reset);
   };
 
   const handleSaveProfile = (rawName: string): boolean => {
     const name = rawName.trim();
     if (!name) {
-      showToast('Digite um nome para identificar o perfil.', 'error');
+      showToast(m.toast.profileNameRequired, 'error');
       return false;
     }
 
     const existing = profiles.find((p) => p.name.toLowerCase() === name.toLowerCase());
     if (!existing && profiles.length >= MAX_PROFILES) {
-      showToast(`Limite de ${MAX_PROFILES} perfis atingido. Exclua um antes de salvar outro.`, 'error');
+      showToast(m.toast.profileLimit(MAX_PROFILES), 'error');
       return false;
     }
 
     const profile: SavedProfile = {
       id: existing?.id ?? crypto.randomUUID(),
       name,
-      updatedAt: new Date().toLocaleDateString('pt-BR'),
+      updatedAt: new Date().toLocaleDateString(),
       resumeText,
       jobDescription,
       language,
@@ -191,7 +280,7 @@ export default function ResumeOptimizer() {
 
     setProfiles(updated);
     saveProfiles(updated);
-    showToast(`Perfil "${name}" salvo no navegador!`);
+    showToast(m.toast.profileSaved(name));
     return true;
   };
 
@@ -201,19 +290,19 @@ export default function ResumeOptimizer() {
     setLanguage(profile.language);
     setResult(profile.result);
     setActiveTab('preview');
-    showToast(`Perfil "${profile.name}" carregado.`);
+    showToast(m.toast.profileLoaded(profile.name));
   };
 
   const handleDeleteProfile = (id: string) => {
     const updated = profiles.filter((p) => p.id !== id);
     setProfiles(updated);
     saveProfiles(updated);
-    showToast('Perfil removido.');
+    showToast(m.toast.profileRemoved);
   };
 
   const copyWithToast = async (text: string, key: string, label: string) => {
     const ok = await copy(text, key);
-    showToast(ok ? `${label} copiado!` : 'Não foi possível acessar a área de transferência.', ok ? 'success' : 'error');
+    showToast(ok ? m.toast.copied(label) : m.toast.clipboardError, ok ? 'success' : 'error');
   };
 
   const handleExportDocx = async () => {
@@ -221,17 +310,100 @@ export default function ResumeOptimizer() {
     setIsExportingDocx(true);
     try {
       const { downloadResumeDocx } = await import('@/lib/docx-generator');
-      await downloadResumeDocx(result.optimizedResume, language);
-      showToast('Arquivo .DOCX gerado com sucesso!');
+      await downloadResumeDocx(result.optimizedResume, resultLanguage);
+      showToast(m.toast.docxOk);
+      track('export', { format: 'docx' });
     } catch {
-      showToast('Erro ao gerar arquivo Word (.DOCX).', 'error');
+      showToast(m.toast.docxError, 'error');
     } finally {
       setIsExportingDocx(false);
     }
   };
 
+  const handlePrint = () => {
+    setActiveTab('preview');
+    track('export', { format: 'pdf' });
+    // Espera a aba da folha A4 renderizar antes de abrir a impressão
+    requestAnimationFrame(() => window.print());
+  };
+
   const updateResume = (resume: StructuredResume) => {
     setResult((prev) => (prev ? { ...prev, optimizedResume: resume } : prev));
+  };
+
+  const renderResultArea = () => {
+    if (isOptimizing) {
+      return (
+        <>
+          <GeneratingHeader progress={progress} stepIndex={stepIndex} />
+          {stream.partial?.fullName ? (
+            <div className="bg-slate-200/60 p-3 sm:p-6 rounded-2xl border border-slate-200/80 overflow-x-auto">
+              <ResumePreview resume={stream.partial} language={language} streaming />
+            </div>
+          ) : (
+            <SheetSkeleton />
+          )}
+        </>
+      );
+    }
+
+    if (!result) return <EmptyResult onLoadExample={handleLoadExample} />;
+
+    return (
+      <>
+        <ResultToolbar
+          activeTab={activeTab}
+          onTabChange={setActiveTab}
+          copied={copiedKey === 'plain'}
+          onCopyText={() =>
+            copyWithToast(resumeToPlainText(result.optimizedResume, resultLanguage), 'plain', m.toast.labels.plain)
+          }
+          isExportingDocx={isExportingDocx}
+          onExportDocx={handleExportDocx}
+          onPrint={handlePrint}
+        />
+
+        <div id="result-panel" role="tabpanel" aria-labelledby={`tab-${activeTab}`} className="space-y-4">
+          {activeTab === 'preview' && (
+            <>
+              <KeywordCoverage
+                matched={coverage.matched}
+                missing={coverage.missing}
+                enabled={highlightKeywords}
+                onToggle={setHighlightKeywords}
+              />
+              <div className="bg-slate-200/60 p-3 sm:p-6 rounded-2xl border border-slate-200/80 overflow-x-auto print:overflow-visible print:bg-white print:p-0 print:border-none">
+                <ResumePreview
+                  resume={result.optimizedResume}
+                  language={resultLanguage}
+                  highlightTerms={highlightKeywords ? coverage.matched : undefined}
+                />
+              </div>
+            </>
+          )}
+
+          {activeTab === 'changes' && <ChangesView rewrites={result.rewrites ?? []} />}
+
+          {activeTab === 'kit' && (
+            <CandidateKit
+              kit={result.kit}
+              isGenerating={isGeneratingKit}
+              onGenerate={handleGenerateKit}
+              copiedKey={copiedKey}
+              onCopy={(text: string, key: CopyKind) => copyWithToast(text, key, m.toast.labels[key])}
+            />
+          )}
+
+          {activeTab === 'edit' && (
+            <ResumeEditor
+              resume={result.optimizedResume}
+              onChange={updateResume}
+              onDone={() => setActiveTab('preview')}
+            />
+          )}
+        </div>
+      </>
+    );
   };
 
   return (
@@ -240,7 +412,7 @@ export default function ResumeOptimizer() {
         href="#conteudo"
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:bg-white focus:rounded-lg focus:shadow"
       >
-        Pular para o conteúdo
+        {m.skipToContent}
       </a>
 
       <Toast toast={toast} onDismiss={dismiss} />
@@ -258,7 +430,7 @@ export default function ResumeOptimizer() {
       />
 
       <main id="conteudo" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-7 print:p-0 print:max-w-none">
-        <h1 className="sr-only">ATSBoost AI: otimizador de currículos para sistemas ATS</h1>
+        <h1 className="sr-only">{m.srTitle}</h1>
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start print:block">
           <div className="lg:col-span-5 space-y-6 print:hidden">
             <ResumeInputCard
@@ -271,88 +443,27 @@ export default function ResumeOptimizer() {
                 setResult(null);
                 setFileName('');
               }}
+              onLoadExample={handleLoadExample}
               fileName={fileName}
               isParsingFile={isParsingFile}
               onFileSelected={handleFile}
-              liveScore={liveScore}
               language={language}
               isOptimizing={isOptimizing}
               onOptimize={() => optimize(language)}
               progress={progress}
-              progressLabel={steps[stepIndex]}
+              progressLabel={m.progress.steps[stepIndex]}
             />
-            {result && <ScoreCard result={result} />}
-          </div>
-
-          <div className="lg:col-span-7 space-y-4">
-            {!result ? (
-              isOptimizing ? (
-                <GeneratingResult language={language} progress={progress} steps={steps} stepIndex={stepIndex} />
-              ) : (
-                <EmptyResult />
-              )
-            ) : (
-              <>
-                <ResultToolbar
-                  activeTab={activeTab}
-                  onTabChange={setActiveTab}
-                  copied={copiedKey === 'plain'}
-                  onCopyText={() =>
-                    copyWithToast(
-                      resumeToPlainText(result.optimizedResume, language),
-                      'plain',
-                      'Texto formatado para ATS'
-                    )
-                  }
-                  isExportingDocx={isExportingDocx}
-                  onExportDocx={handleExportDocx}
-                  onPrint={() => window.print()}
-                />
-
-                <div id="result-panel" role="tabpanel" aria-labelledby={`tab-${activeTab}`}>
-                  {activeTab === 'preview' && (
-                    <div className="relative bg-slate-200/60 p-3 sm:p-6 rounded-2xl border border-slate-200/80 overflow-x-auto print:overflow-visible print:bg-white print:p-0 print:border-none">
-                      {isOptimizing && (
-                        <div
-                          aria-busy="true"
-                          className="absolute inset-0 z-10 bg-white/85 backdrop-blur-xs rounded-2xl flex flex-col items-center justify-center p-6 text-center gap-3 print:hidden"
-                        >
-                          <RefreshCw className="w-8 h-8 text-indigo-600 animate-spin" aria-hidden="true" />
-                          <p className="text-base font-bold text-slate-900">
-                            {language === 'en-US'
-                              ? 'Traduzindo todo o currículo para Inglês (EN-US)...'
-                              : 'Atualizando currículo otimizado...'}
-                          </p>
-                          <p className="text-xs font-medium text-slate-600 max-w-sm">{steps[stepIndex]}</p>
-                          <div className="w-full max-w-xs mt-1">
-                            <ProgressBar value={progress} label="Progresso da tradução" trackClassName="bg-slate-200" />
-                          </div>
-                        </div>
-                      )}
-                      <ResumePreview resume={result.optimizedResume} language={language} />
-                    </div>
-                  )}
-
-                  {activeTab === 'kit' && (
-                    <CandidateKit result={result} copiedKey={copiedKey} onCopy={copyWithToast} />
-                  )}
-
-                  {activeTab === 'edit' && (
-                    <ResumeEditor
-                      resume={result.optimizedResume}
-                      onChange={updateResume}
-                      onDone={() => setActiveTab('preview')}
-                    />
-                  )}
-                </div>
-              </>
+            {result && !isOptimizing && (
+              <ScoreCard result={result} language={resultLanguage} jobDescription={jobDescription} />
             )}
           </div>
+
+          <div className="lg:col-span-7 space-y-4">{renderResultArea()}</div>
         </div>
       </main>
 
       <footer className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-8 text-center text-xs text-slate-400 print:hidden">
-        Seus dados ficam no seu navegador. O texto só é enviado à IA quando você clica em otimizar.
+        {m.footer}
       </footer>
     </div>
   );

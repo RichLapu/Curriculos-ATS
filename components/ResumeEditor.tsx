@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { FolderGit2, Plus, Trash2 } from 'lucide-react';
+import { useI18n } from '@/lib/i18n/context';
 import type { ResumeExperience, ResumeProject, StructuredResume } from '@/lib/resume-types';
 
 const inputClass = 'w-full px-3.5 py-2 text-sm rounded-lg border border-slate-200';
@@ -79,6 +80,8 @@ interface ResumeEditorProps {
 }
 
 export function ResumeEditor({ resume, onChange, onDone }: ResumeEditorProps) {
+  const { m } = useI18n();
+  const t = m.editor;
   const projects = resume.projects ?? [];
 
   const update = <K extends keyof StructuredResume>(field: K, value: StructuredResume[K]) =>
@@ -99,30 +102,30 @@ export function ResumeEditor({ resume, onChange, onDone }: ResumeEditorProps) {
   return (
     <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-6 shadow-sm print:hidden">
       <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-        <h2 className="text-base font-bold text-slate-900">Ajuste Fino do Currículo Otimizado</h2>
+        <h2 className="text-base font-bold text-slate-900">{t.heading}</h2>
         <button
           type="button"
           onClick={onDone}
           className="text-sm font-semibold text-indigo-600 hover:text-indigo-700 cursor-pointer"
         >
-          Ver Folha A4 →
+          {t.viewSheet}
         </button>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <Field label="Nome Completo" value={resume.fullName} onChange={(v) => update('fullName', v)} />
-        <Field label="Título Profissional" value={resume.title} onChange={(v) => update('title', v)} />
+        <Field label={t.fullName} value={resume.fullName} onChange={(v) => update('fullName', v)} />
+        <Field label={t.title} value={resume.title} onChange={(v) => update('title', v)} />
       </div>
 
-      <Field label="Informações de Contato" value={resume.contact} onChange={(v) => update('contact', v)} />
-      <Field label="Resumo Profissional" value={resume.summary} onChange={(v) => update('summary', v)} textarea />
+      <Field label={t.contact} value={resume.contact} onChange={(v) => update('contact', v)} />
+      <Field label={t.summary} value={resume.summary} onChange={(v) => update('summary', v)} textarea />
 
       <div>
         <span className="block text-sm font-semibold text-slate-700 mb-1.5">
-          Competências (separadas por vírgula)
+          {t.skills}
         </span>
         <ListField
-          label="Competências separadas por vírgula"
+          label={t.skills}
           value={resume.skills}
           separator=","
           onChange={(items) => update('skills', items)}
@@ -131,37 +134,37 @@ export function ResumeEditor({ resume, onChange, onDone }: ResumeEditorProps) {
       </div>
 
       <div className="pt-4 border-t border-slate-200 space-y-4">
-        <h3 className="text-sm font-bold text-slate-900">Experiências e Tópicos (1 tópico por linha)</h3>
+        <h3 className="text-sm font-bold text-slate-900">{t.experiences}</h3>
         {resume.experience.map((exp, idx) => (
           <div key={idx} className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <input
                 type="text"
-                aria-label="Cargo"
+                aria-label={t.role}
                 value={exp.role}
-                placeholder="Cargo"
+                placeholder={t.role}
                 onChange={(e) => updateExperience(idx, { role: e.target.value })}
                 className={`${compactInputClass} font-semibold`}
               />
               <input
                 type="text"
-                aria-label="Empresa"
+                aria-label={t.company}
                 value={exp.company}
-                placeholder="Empresa"
+                placeholder={t.company}
                 onChange={(e) => updateExperience(idx, { company: e.target.value })}
                 className={compactInputClass}
               />
               <input
                 type="text"
-                aria-label="Período"
+                aria-label={t.period}
                 value={exp.period}
-                placeholder="Período"
+                placeholder={t.period}
                 onChange={(e) => updateExperience(idx, { period: e.target.value })}
                 className={compactInputClass}
               />
             </div>
             <ListField
-              label={`Tópicos da experiência ${exp.role || idx + 1}`}
+              label={t.bulletsOf(exp.role || String(idx + 1))}
               value={exp.bullets}
               separator={'\n'}
               multiline
@@ -177,17 +180,17 @@ export function ResumeEditor({ resume, onChange, onDone }: ResumeEditorProps) {
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
             <FolderGit2 className="w-4 h-4 text-indigo-600" aria-hidden="true" />
-            Projetos Relevantes
+            {t.projects}
           </h3>
           <button
             type="button"
             onClick={() =>
-              update('projects', [...projects, { name: 'Novo Projeto', stack: '', url: '', description: '' }])
+              update('projects', [...projects, { name: t.newProject, stack: '', url: '', description: '' }])
             }
             className="inline-flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-            Adicionar Projeto
+            {t.addProject}
           </button>
         </div>
 
@@ -196,17 +199,17 @@ export function ResumeEditor({ resume, onChange, onDone }: ResumeEditorProps) {
             <div className="flex items-center justify-between gap-2">
               <input
                 type="text"
-                aria-label="Nome do projeto"
+                aria-label={t.projectName}
                 value={proj.name}
-                placeholder="Nome do projeto"
+                placeholder={t.projectName}
                 onChange={(e) => updateProject(idx, { name: e.target.value })}
                 className={`flex-1 ${compactInputClass} font-semibold`}
               />
               <button
                 type="button"
                 onClick={() => update('projects', projects.filter((_, i) => i !== idx))}
-                aria-label={`Remover projeto ${proj.name}`}
-                title="Remover projeto"
+                aria-label={t.removeProject(proj.name)}
+                title={t.removeProject(proj.name)}
                 className="p-1.5 text-slate-400 hover:text-red-600 cursor-pointer"
               >
                 <Trash2 className="w-4 h-4" aria-hidden="true" />
@@ -215,26 +218,26 @@ export function ResumeEditor({ resume, onChange, onDone }: ResumeEditorProps) {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <input
                 type="text"
-                aria-label="Stack do projeto"
+                aria-label={t.stack}
                 value={proj.stack}
-                placeholder="Stack (ex: Next.js, TypeScript)"
+                placeholder={t.stack}
                 onChange={(e) => updateProject(idx, { stack: e.target.value })}
                 className={compactInputClass}
               />
               <input
                 type="text"
-                aria-label="Link do projeto"
+                aria-label={t.link}
                 value={proj.url || ''}
-                placeholder="Link (ex: github.com/...)"
+                placeholder={t.link}
                 onChange={(e) => updateProject(idx, { url: e.target.value })}
                 className={compactInputClass}
               />
             </div>
             <textarea
               rows={2}
-              aria-label="Descrição do projeto"
+              aria-label={t.description}
               value={proj.description}
-              placeholder="Descrição objetiva e impacto do projeto..."
+              placeholder={t.description}
               onChange={(e) => updateProject(idx, { description: e.target.value })}
               className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 bg-white"
             />

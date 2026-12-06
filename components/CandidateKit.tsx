@@ -1,20 +1,24 @@
 import type { ReactNode } from 'react';
-import { Check, Copy, Mail } from 'lucide-react';
-import type { AnalysisResult } from '@/lib/resume-types';
+import { Check, Copy, Mail, RefreshCw, Sparkles } from 'lucide-react';
+import { useI18n } from '@/lib/i18n/context';
+import type { CandidateKit as Kit } from '@/lib/resume-types';
 import { LinkedInIcon } from './icons';
+
+export type CopyKind = 'headline' | 'about' | 'cover';
 
 interface KitCardProps {
   icon: ReactNode;
   title: ReactNode;
   content: string;
-  copyKey: string;
+  copyKey: CopyKind;
   copyLabel: string;
   copiedKey: string | null;
-  onCopy: (text: string, key: string) => void;
+  onCopy: (text: string, key: CopyKind) => void;
   emphasize?: boolean;
 }
 
 function KitCard({ icon, title, content, copyKey, copyLabel, copiedKey, onCopy, emphasize }: KitCardProps) {
+  const { m } = useI18n();
   const copied = copiedKey === copyKey;
   return (
     <section className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-3">
@@ -38,25 +42,55 @@ function KitCard({ icon, title, content, copyKey, copyLabel, copiedKey, onCopy, 
           ) : (
             <Copy className="w-3.5 h-3.5" aria-hidden="true" />
           )}
-          <span>{copied ? 'Copiado!' : copyLabel}</span>
+          <span>{copied ? m.kit.copied : copyLabel}</span>
         </button>
       </div>
       <div className="text-sm text-slate-800 bg-slate-50 p-4 rounded-xl border border-slate-200/80 whitespace-pre-line leading-relaxed">
-        {content || 'Conteúdo não gerado. Clique em Otimizar Currículo com IA novamente.'}
+        {content || m.kit.notGenerated}
       </div>
     </section>
   );
 }
 
 interface CandidateKitProps {
-  result: AnalysisResult;
+  kit: Kit | null | undefined;
+  isGenerating: boolean;
+  onGenerate: () => void;
   copiedKey: string | null;
-  onCopy: (text: string, key: string, label: string) => void;
+  onCopy: (text: string, key: CopyKind) => void;
 }
 
-export function CandidateKit({ result, copiedKey, onCopy }: CandidateKitProps) {
-  const headline = result.linkedinHeadline || result.optimizedResume.title;
-  const about = result.linkedinAbout || result.optimizedResume.summary;
+/** Carta e LinkedIn: gerados só quando o usuário pede, para a otimização principal ser mais rápida. */
+export function CandidateKit({ kit, isGenerating, onGenerate, copiedKey, onCopy }: CandidateKitProps) {
+  const { m } = useI18n();
+
+  if (!kit) {
+    return (
+      <section className="bg-white rounded-2xl border-2 border-dashed border-indigo-200 p-8 text-center space-y-4 print:hidden">
+        <div className="mx-auto w-14 h-14 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center gap-0.5">
+          <Mail className="w-6 h-6" aria-hidden="true" />
+          <LinkedInIcon className="w-5 h-5 text-sky-600" />
+        </div>
+        <div className="space-y-1.5">
+          <h2 className="text-lg font-bold text-slate-900">{m.kit.ctaTitle}</h2>
+          <p className="text-sm text-slate-500 max-w-md mx-auto leading-relaxed">{m.kit.ctaBody}</p>
+        </div>
+        <button
+          type="button"
+          onClick={onGenerate}
+          disabled={isGenerating}
+          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-80 disabled:cursor-wait text-white font-semibold text-sm shadow-sm cursor-pointer"
+        >
+          {isGenerating ? (
+            <RefreshCw className="w-4 h-4 animate-spin" aria-hidden="true" />
+          ) : (
+            <Sparkles className="w-4 h-4" aria-hidden="true" />
+          )}
+          {isGenerating ? m.kit.generating : m.kit.generate}
+        </button>
+      </section>
+    );
+  }
 
   return (
     <div className="space-y-5 print:hidden">
@@ -64,37 +98,48 @@ export function CandidateKit({ result, copiedKey, onCopy }: CandidateKitProps) {
         icon={<LinkedInIcon className="w-5 h-5 text-sky-600" />}
         title={
           <>
-            Título do LinkedIn (Headline)
+            {m.kit.headline}
             <span className="text-xs font-medium text-slate-400 tabular-nums">
-              {headline.length}/220
+              {kit.linkedinHeadline.length}/220
             </span>
           </>
         }
-        content={headline}
+        content={kit.linkedinHeadline}
         copyKey="headline"
-        copyLabel="Copiar"
+        copyLabel={m.kit.copy}
         copiedKey={copiedKey}
-        onCopy={(text, key) => onCopy(text, key, 'Headline do LinkedIn')}
+        onCopy={onCopy}
       />
       <KitCard
         icon={<LinkedInIcon className="w-5 h-5 text-sky-600" />}
-        title={<>Seção &ldquo;Sobre&rdquo; do LinkedIn</>}
-        content={about}
+        title={m.kit.about}
+        content={kit.linkedinAbout}
         copyKey="about"
-        copyLabel="Copiar"
+        copyLabel={m.kit.copy}
         copiedKey={copiedKey}
-        onCopy={(text, key) => onCopy(text, key, 'Resumo do LinkedIn')}
+        onCopy={onCopy}
       />
       <KitCard
         icon={<Mail className="w-5 h-5 text-indigo-600" aria-hidden="true" />}
-        title="Carta de Apresentação / Mensagem ao Recrutador"
-        content={result.coverLetter}
+        title={m.kit.cover}
+        content={kit.coverLetter}
         copyKey="cover"
-        copyLabel="Copiar Carta"
+        copyLabel={m.kit.copyCover}
         copiedKey={copiedKey}
-        onCopy={(text, key) => onCopy(text, key, 'Carta de apresentação')}
+        onCopy={onCopy}
         emphasize
       />
+      <div className="text-center">
+        <button
+          type="button"
+          onClick={onGenerate}
+          disabled={isGenerating}
+          className="inline-flex items-center gap-1.5 text-sm font-semibold text-indigo-600 hover:text-indigo-700 disabled:opacity-60 cursor-pointer"
+        >
+          <RefreshCw className={`w-4 h-4 ${isGenerating ? 'animate-spin' : ''}`} aria-hidden="true" />
+          {isGenerating ? m.kit.generating : m.kit.regenerate}
+        </button>
+      </div>
     </div>
   );
 }
