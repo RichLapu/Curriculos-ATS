@@ -1,42 +1,20 @@
-export interface AtsScoreBreakdown {
-  total: number;
-  contact: number; // máx 20
-  sections: number; // máx 25
-  impactAndVerbs: number; // máx 30
-  keywords: number; // máx 25
-}
+import type { AtsScoreBreakdown } from './resume-types';
 
-export interface ResumeExperience {
-  role: string;
-  company: string;
-  period: string;
-  bullets: string[];
-}
+export type {
+  AtsScoreBreakdown,
+  ResumeEducation,
+  ResumeExperience,
+  ResumeProject,
+  StructuredResume,
+} from './resume-types';
+export { resumeToPlainText } from './resume-text';
 
-export interface ResumeProject {
-  name: string;
-  stack: string;
-  url?: string;
-  description: string;
-}
-
-export interface ResumeEducation {
-  degree: string;
-  institution: string;
-  year: string;
-}
-
-export interface StructuredResume {
-  fullName: string;
-  title: string;
-  contact: string;
-  summary: string;
-  skills: string[];
-  experience: ResumeExperience[];
-  projects?: ResumeProject[];
-  education: ResumeEducation[];
-  certifications?: string[];
-}
+export const SCORE_MAX = {
+  contact: 20,
+  sections: 25,
+  impactAndVerbs: 30,
+  keywords: 25,
+} as const;
 
 function stripAccents(str: string): string {
   return str.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -54,6 +32,90 @@ function normalizeText(raw: string): string {
     .replace(/[•▪◦●■◆\-–—]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+const STOPWORDS = new Set([
+  // PT-BR
+  'para', 'como', 'com', 'dos', 'das', 'que', 'uma', 'uns', 'umas', 'por', 'mais', 'sobre',
+  'nas', 'nos', 'pelo', 'pela', 'pelos', 'pelas', 'seu', 'sua', 'seus', 'suas', 'ser', 'ter',
+  'nossa', 'nosso', 'nossos', 'nossas', 'voce', 'voces', 'sao', 'esta', 'estar', 'entre',
+  'ate', 'tambem', 'bem', 'muito', 'cada', 'onde', 'quando', 'qual', 'quais', 'outros',
+  'outras', 'todo', 'toda', 'todos', 'todas', 'isso', 'este', 'essa', 'esse', 'aqui',
+  'vaga', 'vagas', 'trabalho', 'trabalhar', 'atuar', 'atuacao', 'conhecimento',
+  'conhecimentos', 'experiencia', 'experiencias', 'desejavel', 'desejaveis', 'requisitos',
+  'requisito', 'diferencial', 'diferenciais', 'empresa', 'equipe', 'time', 'area',
+  'atividades', 'responsabilidades', 'beneficios', 'oportunidade', 'buscamos', 'procuramos',
+  'pessoa', 'profissional', 'candidato', 'candidata', 'forma', 'dia', 'dias', 'ano', 'anos',
+  'nivel', 'boa', 'bom', 'boas', 'bons', 'grande', 'novo', 'nova', 'novos', 'novas',
+  'principais', 'possuir', 'fazer', 'parte', 'local', 'modelo', 'regime', 'contratacao',
+  // EN-US
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'your', 'you', 'will', 'have', 'has',
+  'are', 'our', 'out', 'who', 'what', 'all', 'any', 'can', 'not', 'but', 'its', 'into',
+  'about', 'their', 'they', 'them', 'more', 'other', 'such', 'well', 'also', 'must',
+  'work', 'working', 'experience', 'skills', 'skill', 'requirements', 'required',
+  'preferred', 'plus', 'nice', 'team', 'company', 'role', 'job', 'position', 'years',
+  'year', 'strong', 'ability', 'knowledge', 'responsibilities', 'benefits', 'looking',
+  'candidate', 'join', 'help', 'new', 'good', 'great', 'including', 'etc',
+]);
+
+/** Termos técnicos curtos que não devem ser descartados pelo filtro de tamanho mínimo. */
+const SHORT_TECH_TERMS = new Set([
+  'go', 'ai', 'ia', 'ml', 'ux', 'ui', 'qa', 'bi', 'js', 'ts', 'db', 'ci', 'cd',
+  'aws', 'gcp', 'sql', 'api', 'css', 'php', 'ios', 'erp', 'crm', 'sap', 'seo', 'git',
+]);
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Extrai termos únicos e relevantes de uma descrição de vaga:
+ * remove acentos, pontuação de borda (ex: "Docker." → "docker") e palavras genéricas.
+ */
+export function extractJobTerms(jobDescription: string): string[] {
+  if (!jobDescription || !jobDescription.trim()) return [];
+
+  const tokens = stripAccents(jobDescription.toLowerCase())
+    .replace(/[^\w+#.\-/]/g, ' ')
+    .split(/[\s/]+/)
+    .map((w) => w.replace(/^[.\-]+|[.\-]+$/g, ''))
+    .filter(Boolean);
+
+  return Array.from(
+    new Set(
+      tokens.filter((w) => {
+        if (STOPWORDS.has(w)) return false;
+        if (/^\d+$/.test(w)) return false;
+        if (w.length >= 3) return true;
+        return SHORT_TECH_TERMS.has(w) || /[+#]/.test(w);
+      })
+    )
+  );
+}
+
+/**
+ * Verifica quais termos aparecem no texto como palavra inteira.
+ * Evita falsos positivos de busca por substring ("java" em "javascript",
+ * "go" em "google", "react" em "reactive"), preservando termos como "c++",
+ * "c#" e "node.js".
+ */
+export function matchTerms(
+  text: string,
+  terms: string[]
+): { matched: string[]; missing: string[] } {
+  const haystack = stripAccents(text.toLowerCase());
+  const matched: string[] = [];
+  const missing: string[] = [];
+
+  for (const term of terms) {
+    const pattern = new RegExp(
+      `(?<![\\p{L}\\p{N}+#])${escapeRegExp(term).replace(/-/g, '[-\\s]?')}(?![\\p{L}\\p{N}+#])`,
+      'u'
+    );
+    (pattern.test(haystack) ? matched : missing).push(term);
+  }
+
+  return { matched, missing };
 }
 
 export function evaluateAtsScore(
@@ -123,30 +185,13 @@ export function evaluateAtsScore(
 
   // 4. Palavras-Chave e Densidade Técnica (até 25 pts)
   let keywords = 0;
-  const lowerTextNoAccents = stripAccents(normalized.toLowerCase());
-
-  const stopwords = new Set([
-    'para', 'como', 'com', 'dos', 'das', 'que', 'uma', 'uns', 'umas', 'por', 'mais', 'sobre',
-    'vaga', 'trabalho', 'atuar', 'conhecimento', 'experiencia', 'desejavel', 'requisitos',
-    'with', 'that', 'this', 'from', 'your', 'will', 'have', 'work', 'experience', 'skills',
-  ]);
-
-  const jobTerms =
-    jobDescription && jobDescription.trim().length > 0
-      ? Array.from(
-          new Set(
-            stripAccents(jobDescription.toLowerCase())
-              .replace(/[^\w+#.-]/g, ' ')
-              .split(/\s+/)
-              .filter((w) => w.length >= 2 && !stopwords.has(w))
-          )
-        )
-      : [];
+  const jobTerms = extractJobTerms(jobDescription);
 
   if (jobTerms.length >= 3) {
-    const matchedCount = jobTerms.filter((term) => lowerTextNoAccents.includes(term)).length;
-    const ratio = matchedCount / jobTerms.length;
-    keywords = Math.min(25, Math.round((ratio / 0.55) * 25));
+    const { matched } = matchTerms(collapseSpacedLetters(rawText), jobTerms);
+    const ratio = matched.length / jobTerms.length;
+    // 55% de cobertura dos termos da vaga já garante a pontuação máxima do pilar
+    keywords = Math.min(SCORE_MAX.keywords, Math.round((ratio / 0.55) * SCORE_MAX.keywords));
   } else {
     const words = normalized.split(/\s+/);
     const uniqueWords = new Set(words.map((w) => w.toLowerCase()));
@@ -167,64 +212,4 @@ export function evaluateAtsScore(
     impactAndVerbs,
     keywords,
   };
-}
-
-export function resumeToPlainText(
-  r: StructuredResume,
-  language: 'pt-BR' | 'en-US' = 'pt-BR'
-): string {
-  const headers =
-    language === 'en-US'
-      ? {
-          summary: 'PROFESSIONAL SUMMARY',
-          experience: 'WORK EXPERIENCE',
-          projects: 'KEY PROJECTS',
-          education: 'EDUCATION',
-          skills: 'TECHNICAL SKILLS',
-          certifications: 'CERTIFICATIONS',
-        }
-      : {
-          summary: 'RESUMO PROFISSIONAL',
-          experience: 'EXPERIÊNCIA PROFISSIONAL',
-          projects: 'PROJETOS RELEVANTES',
-          education: 'FORMAÇÃO ACADÊMICA',
-          skills: 'COMPETÊNCIAS TÉCNICAS',
-          certifications: 'CERTIFICAÇÕES',
-        };
-
-  const parts: string[] = [
-    r.fullName,
-    r.title,
-    r.contact,
-    headers.summary,
-    r.summary,
-    headers.experience,
-    ...(r.experience || []).flatMap((exp) => [
-      `${exp.role} | ${exp.company} (${exp.period})`,
-      ...(exp.bullets || []),
-    ]),
-  ];
-
-  if (r.projects && r.projects.length > 0) {
-    parts.push(
-      headers.projects,
-      ...r.projects.map(
-        (proj) =>
-          `${proj.name} (${proj.stack})${proj.url ? ` - ${proj.url}` : ''}: ${proj.description}`
-      )
-    );
-  }
-
-  parts.push(
-    headers.education,
-    ...(r.education || []).map((edu) => `${edu.degree} — ${edu.institution} (${edu.year})`),
-    headers.skills,
-    (r.skills || []).join(', ')
-  );
-
-  if (r.certifications && r.certifications.length > 0) {
-    parts.push(headers.certifications, ...r.certifications);
-  }
-
-  return parts.filter(Boolean).join('\n');
 }
