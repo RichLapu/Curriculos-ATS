@@ -9,7 +9,7 @@ Aplicação web que analisa, reescreve e traduz currículos com IA para que seja
 sistemas de triagem **ATS** (*Applicant Tracking Systems*: Gupy, Workday, Greenhouse, Lever).
 Não pede cadastro nem usa banco de dados: tudo que o usuário digita fica no próprio navegador.
 
-**🔗 Demo:** _adicione aqui o link da Vercel_
+**🔗 Demo:** [curriculos-ats.vercel.app](https://curriculos-ats.vercel.app/)
 
 ![Tela do ATSBoost AI com o currículo original à esquerda e a folha A4 otimizada à direita](docs/screenshot.png)
 
