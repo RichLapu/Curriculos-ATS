@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { progressAt } from '@/hooks/useOptimizationProgress';
 import { collapseSpacedTitles, joinPageItems } from '@/lib/pdf-extractor';
-import { buildOptimizePrompt } from '@/lib/prompt';
+import { buildKitPrompt, buildOptimizePrompt } from '@/lib/prompt';
+import { SAMPLE_RESUME } from './fixtures';
 
 describe('buildOptimizePrompt', () => {
   it('delimita o conteúdo do usuário e remove tentativas de fechar as tags', () => {
@@ -19,6 +20,19 @@ describe('buildOptimizePrompt', () => {
     const prompt = buildOptimizePrompt('currículo', 'Vaga de React', 'en-US');
     expect(prompt).toContain('<vaga>\nVaga de React\n</vaga>');
     expect(prompt).toContain('INGLÊS AMERICANO');
+  });
+
+  it('pede o currículo antes das demais chaves, para o streaming preencher a folha cedo', () => {
+    const prompt = buildOptimizePrompt('currículo', '', 'pt-BR');
+    expect(prompt.lastIndexOf('"optimizedResume"')).toBeLessThan(prompt.lastIndexOf('"matchedKeywords"'));
+  });
+
+  it('monta o prompt do kit a partir do currículo estruturado', () => {
+    const prompt = buildKitPrompt(SAMPLE_RESUME, 'Vaga React', 'pt-BR');
+    expect(prompt).toContain('Maria Souza');
+    expect(prompt).toContain('Liderei a migração para microsserviços.');
+    expect(prompt).toContain('<vaga>');
+    expect(prompt).toContain('"coverLetter"');
   });
 });
 

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { LIMITS, optimizeRequestSchema, parseAiJson } from '@/lib/schemas';
+import {
+  kitRequestSchema,
+  LIMITS,
+  optimizeRequestSchema,
+  parseKitJson,
+  parseOptimizeJson,
+} from '@/lib/schemas';
+import { SAMPLE_RESUME } from './fixtures';
 
 describe('optimizeRequestSchema', () => {
   const resumeText = 'x'.repeat(LIMITS.resumeMin);
@@ -32,33 +39,53 @@ describe('optimizeRequestSchema', () => {
   });
 });
 
-describe('parseAiJson', () => {
+describe('parseOptimizeJson', () => {
   it('remove cercas de markdown e completa campos ausentes', () => {
-    const ok = parseAiJson('```json\n{"optimizedResume": {"fullName": "Ana", "skills": ["React", " "]}}\n```');
+    const ok = parseOptimizeJson('```json\n{"optimizedResume": {"fullName": "Ana", "skills": ["React", " "]}}\n```');
     expect(ok.optimizedResume.fullName).toBe('Ana');
     expect(ok.optimizedResume.skills).toEqual(['React']);
     expect(ok.optimizedResume.experience).toEqual([]);
-    expect(ok.coverLetter).toBe('');
     expect(ok.matchedKeywords).toEqual([]);
+    expect(ok.rewrites).toEqual([]);
+  });
+
+  it('descarta reescritas incompletas', () => {
+    const ok = parseOptimizeJson(
+      JSON.stringify({
+        optimizedResume: { fullName: 'Ana' },
+        rewrites: [{ before: 'fiz coisas', after: 'Desenvolvi APIs.' }, { before: 'só antes' }],
+      })
+    );
+    expect(ok.rewrites).toEqual([{ before: 'fiz coisas', after: 'Desenvolvi APIs.' }]);
   });
 
   it('recusa tipos errados dentro das listas', () => {
-    expect(() => parseAiJson('{"optimizedResume": {"skills": ["React", 42]}}')).toThrow();
+    expect(() => parseOptimizeJson('{"optimizedResume": {"skills": ["React", 42]}}')).toThrow();
   });
 
   it('converte null em valores vazios seguros', () => {
-    const ok = parseAiJson(
-      JSON.stringify({ coverLetter: null, optimizedResume: { fullName: 'Ana', projects: null } })
-    );
-    expect(ok.coverLetter).toBe('');
+    const ok = parseOptimizeJson(JSON.stringify({ optimizedResume: { fullName: 'Ana', projects: null } }));
     expect(ok.optimizedResume.projects).toEqual([]);
   });
 
-  it('lança erro quando a resposta não é JSON', () => {
-    expect(() => parseAiJson('Desculpe, não posso ajudar.')).toThrow(SyntaxError);
+  it('lança erro quando a resposta não é JSON ou falta o currículo', () => {
+    expect(() => parseOptimizeJson('Desculpe, não posso ajudar.')).toThrow(SyntaxError);
+    expect(() => parseOptimizeJson('{"improvements": []}')).toThrow();
+  });
+});
+
+describe('kit', () => {
+  it('parseKitJson completa campos ausentes', () => {
+    expect(parseKitJson('{"coverLetter": "Olá"}')).toEqual({
+      coverLetter: 'Olá',
+      linkedinHeadline: '',
+      linkedinAbout: '',
+    });
   });
 
-  it('lança erro quando falta o currículo otimizado', () => {
-    expect(() => parseAiJson('{"coverLetter": "oi"}')).toThrow();
+  it('kitRequestSchema aceita um currículo estruturado e recusa um gigante', () => {
+    expect(kitRequestSchema.safeParse({ resume: SAMPLE_RESUME }).success).toBe(true);
+    const huge = { ...SAMPLE_RESUME, summary: 'x'.repeat(LIMITS.resumeMax * 2) };
+    expect(kitRequestSchema.safeParse({ resume: huge }).success).toBe(false);
   });
 });

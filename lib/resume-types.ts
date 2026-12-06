@@ -40,7 +40,20 @@ export interface AtsScoreBreakdown {
   keywords: number; // máx 25
 }
 
+export interface BulletRewrite {
+  before: string;
+  after: string;
+}
+
+/** Carta e textos do LinkedIn: gerados sob demanda, em uma segunda chamada. */
+export interface CandidateKit {
+  coverLetter: string;
+  linkedinHeadline: string;
+  linkedinAbout: string;
+}
+
 export interface AnalysisResult {
+  language?: Language;
   atsScoreBefore: number;
   atsScoreAfter: number;
   breakdownBefore?: AtsScoreBreakdown;
@@ -48,8 +61,7 @@ export interface AnalysisResult {
   matchedKeywords: string[];
   missingKeywords: string[];
   improvements: string[];
-  coverLetter: string;
-  linkedinHeadline: string;
-  linkedinAbout: string;
+  rewrites?: BulletRewrite[];
   optimizedResume: StructuredResume;
+  kit?: CandidateKit | null;
 }

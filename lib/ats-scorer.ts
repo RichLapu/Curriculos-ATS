@@ -118,98 +118,182 @@ export function matchTerms(
   return { matched, missing };
 }
 
-export function evaluateAtsScore(
-  rawText: string,
-  jobDescription = ''
-): AtsScoreBreakdown {
+export interface AtsChecks {
+  hasEmail: boolean;
+  hasPhone: boolean;
+  hasLinks: boolean;
+  hasSummary: boolean;
+  hasExperience: boolean;
+  hasEducation: boolean;
+  hasSkills: boolean;
+  actionVerbCount: number;
+  sentenceCount: number;
+  metricsCount: number;
+  wordCount: number;
+  jobTerms: string[];
+  matchedTerms: string[];
+  missingTerms: string[];
+}
+
+export interface AtsAnalysis {
+  breakdown: AtsScoreBreakdown;
+  checks: AtsChecks;
+}
+
+const EMPTY_CHECKS: AtsChecks = {
+  hasEmail: false,
+  hasPhone: false,
+  hasLinks: false,
+  hasSummary: false,
+  hasExperience: false,
+  hasEducation: false,
+  hasSkills: false,
+  actionVerbCount: 0,
+  sentenceCount: 0,
+  metricsCount: 0,
+  wordCount: 0,
+  jobTerms: [],
+  matchedTerms: [],
+  missingTerms: [],
+};
+
+const ACTION_TERMS =
+  /\b(desenvolv\w*|implement\w*|cria\w*|criei|lider\w*|otimiz\w*|gerenci\w*|gest[ãa]o|arquitet\w*|estrutur\w*|redu[çz]\w*|aument\w*|automa\w*|manuten\w*|mantiv\w*|atua\w*|atuei|condu[çz]\w*|projet\w*|integra\w*|moderniz\w*|sustenta\w*|administra\w*|migra\w*|suporte|develop\w*|implement\w*|built|build\w*|led|lead\w*|optimiz\w*|manag\w*|architect\w*|design\w*|reduc\w*|increas\w*|automat\w*|maintain\w*|deliver\w*|deploy\w*)\b/gi;
+
+const METRICS =
+  /(\b\d+(?:[.,]\d+)?%|\+\d+|\b\d+(?:[.,]\d+)?\s*(anos|years|meses|months|projetos|projects|usu[áa]rios|users|clientes|clients|sistemas|systems|servidores|servers|equipes|teams|folhas|horas|dias)|alta disponibilidade|high availability|ambiente cr[íi]tico|mission[- ]critical|produ[çc][ãa]o|production)/gi;
+
+/**
+ * Análise completa: a pontuação por pilar e os sinais que a explicam.
+ * Os sinais alimentam as dicas mostradas ao usuário.
+ */
+export function analyzeResume(rawText: string, jobDescription = ''): AtsAnalysis {
   const normalized = normalizeText(rawText);
 
   if (!normalized || normalized.length < 30) {
-    return { total: 0, contact: 0, sections: 0, impactAndVerbs: 0, keywords: 0 };
+    return {
+      breakdown: { total: 0, contact: 0, sections: 0, impactAndVerbs: 0, keywords: 0 },
+      checks: EMPTY_CHECKS,
+    };
   }
 
   // 1. Contato & Links Profissionais (até 20 pts)
-  let contact = 0;
   const hasEmail = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i.test(normalized);
   const hasPhone = /(\+?\d{1,3}[\s-]?)?(\(?\d{2,3}\)?[\s-]?)?\d{4,5}[\s-]?\d{4}/.test(normalized);
-  const hasLinks = /(linkedin\.com|github\.com|gitlab\.com|behance\.net|vercel\.app|portfolio|https?:\/\/)/i.test(
-    normalized
-  );
-
-  if (hasEmail) contact += 7;
-  if (hasPhone) contact += 6;
-  if (hasLinks) contact += 7;
+  const hasLinks =
+    /(linkedin\.com|github\.com|gitlab\.com|behance\.net|vercel\.app|portfolio|https?:\/\/)/i.test(normalized);
+  const contact = (hasEmail ? 7 : 0) + (hasPhone ? 6 : 0) + (hasLinks ? 7 : 0);
 
   // 2. Seções Padrão Reconhecidas por ATS (até 25 pts)
-  let sections = 0;
   const hasSummary = /\b(resumo|objetivo|sobre|summary|profile|about)/i.test(normalized);
-  const hasExperience = /\b(experi[êe]ncia|hist[óo]rico profissional|experience|work history|employment)/i.test(
-    normalized
-  );
+  const hasExperience =
+    /\b(experi[êe]ncia|hist[óo]rico profissional|experience|work history|employment)/i.test(normalized);
   const hasEducation = /\b(forma[çc][ãa]o|educa[çc][ãa]o|acad[êe]mic|education|academic)/i.test(normalized);
-  const hasSkills = /\b(compet[êe]ncias|habilidades|tecnologias|ferramentas|skills|technologies|tools)/i.test(
-    normalized
-  );
-
-  if (hasSummary) sections += 6;
-  if (hasExperience) sections += 7;
-  if (hasEducation) sections += 6;
-  if (hasSkills) sections += 6;
+  const hasSkills =
+    /\b(compet[êe]ncias|habilidades|tecnologias|ferramentas|skills|technologies|tools)/i.test(normalized);
+  const sections =
+    (hasSummary ? 6 : 0) + (hasExperience ? 7 : 0) + (hasEducation ? 6 : 0) + (hasSkills ? 6 : 0);
 
   // 3. Verbos de Ação, Clareza de Sentenças e Métricas/Escopo (até 30 pts)
-  let impactAndVerbs = 0;
-
-  const actionTermsRegex =
-    /\b(desenvolv\w*|implement\w*|cria\w*|criei|lider\w*|otimiz\w*|gerenci\w*|gest[ãa]o|arquitet\w*|estrutur\w*|redu[çz]\w*|aument\w*|automa\w*|manuten\w*|mantiv\w*|atua\w*|atuei|condu[çz]\w*|projet\w*|integra\w*|moderniz\w*|sustenta\w*|administra\w*|migra\w*|suporte|develop\w*|implement\w*|built|build\w*|led|lead\w*|optimiz\w*|manag\w*|architect\w*|design\w*|reduc\w*|increas\w*|automat\w*|maintain\w*|deliver\w*|deploy\w*)\b/gi;
-
   const uniqueActions = new Set(
-    (normalized.match(actionTermsRegex) || []).map((v) => v.toLowerCase().slice(0, 6))
+    (normalized.match(ACTION_TERMS) || []).map((v) => v.toLowerCase().slice(0, 6))
   );
-  impactAndVerbs += Math.min(15, Math.round(uniqueActions.size * 1.5));
-
   const sentences = normalized
     .split(/[.!?]+/)
     .map((s) => s.trim())
     .filter((s) => s.length >= 35);
+  const metricsMatches = normalized.match(METRICS) || [];
 
+  let impactAndVerbs = Math.min(15, Math.round(uniqueActions.size * 1.5));
   if (sentences.length >= 6) impactAndVerbs += 7;
   else if (sentences.length >= 3) impactAndVerbs += 4;
   else if (sentences.length >= 1) impactAndVerbs += 2;
-
-  const metricsMatches =
-    normalized.match(
-      /(\b\d+(?:[.,]\d+)?%|\+\d+|\b\d+(?:[.,]\d+)?\s*(anos|years|meses|months|projetos|projects|usu[áa]rios|users|clientes|clients|sistemas|systems|servidores|servers|equipes|teams|folhas|horas|dias)|alta disponibilidade|high availability|ambiente cr[íi]tico|mission[- ]critical|produ[çc][ãa]o|production)/gi
-    ) || [];
-
   impactAndVerbs += Math.min(8, metricsMatches.length * 2);
 
   // 4. Palavras-Chave e Densidade Técnica (até 25 pts)
-  let keywords = 0;
   const jobTerms = extractJobTerms(jobDescription);
+  const { matched, missing } = matchTerms(collapseSpacedLetters(rawText), jobTerms);
+  const words = normalized.split(/\s+/);
 
+  let keywords: number;
   if (jobTerms.length >= 3) {
-    const { matched } = matchTerms(collapseSpacedLetters(rawText), jobTerms);
     const ratio = matched.length / jobTerms.length;
     // 55% de cobertura dos termos da vaga já garante a pontuação máxima do pilar
     keywords = Math.min(SCORE_MAX.keywords, Math.round((ratio / 0.55) * SCORE_MAX.keywords));
   } else {
-    const words = normalized.split(/\s+/);
     const uniqueWords = new Set(words.map((w) => w.toLowerCase()));
     if (words.length >= 120 && uniqueWords.size >= 75) keywords = 25;
     else if (words.length >= 75) keywords = 16;
     else keywords = 8;
   }
 
-  const total = Math.max(
-    0,
-    Math.min(100, Math.round(contact + sections + impactAndVerbs + keywords))
-  );
+  const total = Math.max(0, Math.min(100, Math.round(contact + sections + impactAndVerbs + keywords)));
 
   return {
-    total,
-    contact,
-    sections,
-    impactAndVerbs,
-    keywords,
+    breakdown: { total, contact, sections, impactAndVerbs, keywords },
+    checks: {
+      hasEmail,
+      hasPhone,
+      hasLinks,
+      hasSummary,
+      hasExperience,
+      hasEducation,
+      hasSkills,
+      actionVerbCount: uniqueActions.size,
+      sentenceCount: sentences.length,
+      metricsCount: metricsMatches.length,
+      wordCount: words.length,
+      jobTerms,
+      matchedTerms: matched,
+      missingTerms: missing,
+    },
   };
+}
+
+export function evaluateAtsScore(rawText: string, jobDescription = ''): AtsScoreBreakdown {
+  return analyzeResume(rawText, jobDescription).breakdown;
+}
+
+/** Monta uma única regex que encontra qualquer um dos termos como palavra inteira. */
+function buildTermsRegex(terms: string[]): RegExp | null {
+  const sources = [...new Set(terms)]
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length)
+    .map((t) => escapeRegExp(t).replace(/-/g, '[-\\s]?'));
+  if (!sources.length) return null;
+  return new RegExp(`(?<![\\p{L}\\p{N}+#])(?:${sources.join('|')})(?![\\p{L}\\p{N}+#])`, 'giu');
+}
+
+export interface TextSegment {
+  text: string;
+  match: boolean;
+}
+
+/**
+ * Divide o texto em trechos marcando onde aparecem os termos (para destacar
+ * palavras-chave na tela). Compara sem acentos e sem diferenciar maiúsculas,
+ * mas devolve o texto original intacto.
+ */
+export function splitByTerms(text: string, terms: string[]): TextSegment[] {
+  if (!text) return [];
+  const regex = buildTermsRegex(terms);
+  if (!regex) return [{ text, match: false }];
+
+  // Remover acentos com NFD muda o tamanho da string. Para manter os índices
+  // alinhados com o original, normaliza caractere a caractere.
+  const folded = Array.from(text, (ch) => {
+    const base = stripAccents(ch);
+    return base.length === ch.length ? base : ch;
+  }).join('');
+
+  const segments: TextSegment[] = [];
+  let last = 0;
+  for (const m of folded.matchAll(regex)) {
+    const start = m.index ?? 0;
+    if (start > last) segments.push({ text: text.slice(last, start), match: false });
+    segments.push({ text: text.slice(start, start + m[0].length), match: true });
+    last = start + m[0].length;
+  }
+  if (last < text.length) segments.push({ text: text.slice(last), match: false });
+  return segments;
 }

@@ -1,4 +1,4 @@
-import type { AnalysisResult, Language } from './resume-types';
+import type { AnalysisResult, CandidateKit, Language } from './resume-types';
 
 export const DRAFT_STORAGE_KEY = 'curriculos_ats_draft_v3';
 export const PROFILES_STORAGE_KEY = 'curriculos_ats_profiles_v1';
@@ -42,6 +42,21 @@ function writeJson(key: string, value: unknown): void {
   }
 }
 
+/**
+ * Versões antigas guardavam carta e LinkedIn no nível raiz do resultado.
+ * Converte para o formato atual (campo "kit") ao carregar.
+ */
+export function migrateResult(result: unknown): AnalysisResult | null {
+  if (!result || typeof result !== 'object') return null;
+  const r = result as AnalysisResult & Partial<CandidateKit>;
+  if (!r.optimizedResume) return null;
+  if (r.kit === undefined && (r.coverLetter || r.linkedinHeadline || r.linkedinAbout)) {
+    const { coverLetter = '', linkedinHeadline = '', linkedinAbout = '', ...rest } = r;
+    return { ...rest, kit: { coverLetter, linkedinHeadline, linkedinAbout } };
+  }
+  return r;
+}
+
 export function loadDraft(): Draft {
   const saved = readJson<Partial<Draft>>(DRAFT_STORAGE_KEY);
   if (!saved) return EMPTY_DRAFT;
@@ -49,7 +64,7 @@ export function loadDraft(): Draft {
     resumeText: typeof saved.resumeText === 'string' ? saved.resumeText : '',
     jobDescription: typeof saved.jobDescription === 'string' ? saved.jobDescription : '',
     language: saved.language === 'en-US' ? 'en-US' : 'pt-BR',
-    result: saved.result ?? null,
+    result: migrateResult(saved.result),
   };
 }
 
@@ -67,7 +82,8 @@ export function clearDraft(): void {
 
 export function loadProfiles(): SavedProfile[] {
   const saved = readJson<unknown>(PROFILES_STORAGE_KEY);
-  return Array.isArray(saved) ? (saved as SavedProfile[]) : [];
+  if (!Array.isArray(saved)) return [];
+  return (saved as SavedProfile[]).map((p) => ({ ...p, result: migrateResult(p.result) }));
 }
 
 export function saveProfiles(profiles: SavedProfile[]): void {

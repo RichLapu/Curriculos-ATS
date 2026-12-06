@@ -3,6 +3,18 @@ import { LIMITS } from './limits';
 
 export { LIMITS };
 
+const language = z.enum(['pt-BR', 'en-US']).catch('pt-BR').default('pt-BR');
+
+const jobDescription = z
+  .string()
+  .trim()
+  .max(
+    LIMITS.jobDescriptionMax,
+    `A descrição da vaga excede o limite de ${LIMITS.jobDescriptionMax.toLocaleString('pt-BR')} caracteres.`
+  )
+  .optional()
+  .default('');
+
 export const optimizeRequestSchema = z.object({
   resumeText: z
     .string({ error: 'Envie o texto do currículo.' })
@@ -12,16 +24,8 @@ export const optimizeRequestSchema = z.object({
       LIMITS.resumeMax,
       `O currículo excede o limite de ${LIMITS.resumeMax.toLocaleString('pt-BR')} caracteres.`
     ),
-  jobDescription: z
-    .string()
-    .trim()
-    .max(
-      LIMITS.jobDescriptionMax,
-      `A descrição da vaga excede o limite de ${LIMITS.jobDescriptionMax.toLocaleString('pt-BR')} caracteres.`
-    )
-    .optional()
-    .default(''),
-  language: z.enum(['pt-BR', 'en-US']).catch('pt-BR').default('pt-BR'),
+  jobDescription,
+  language,
 });
 
 export type OptimizeRequest = z.infer<typeof optimizeRequestSchema>;
@@ -33,6 +37,11 @@ const textList = z
   .array(z.string())
   .nullish()
   .transform((v) => (v ?? []).map((s) => s.trim()).filter(Boolean));
+const list = <T extends z.ZodType>(item: T) =>
+  z
+    .array(item)
+    .nullish()
+    .transform((v) => v ?? []);
 
 export const structuredResumeSchema = z.object({
   fullName: text,
@@ -40,60 +49,52 @@ export const structuredResumeSchema = z.object({
   contact: text,
   summary: text,
   skills: textList,
-  experience: z
-    .array(
-      z.object({
-        role: text,
-        company: text,
-        period: text,
-        bullets: textList,
-      })
-    )
-    .nullish()
-    .transform((v) => v ?? []),
-  projects: z
-    .array(
-      z.object({
-        name: text,
-        stack: text,
-        url: text,
-        description: text,
-      })
-    )
-    .nullish()
-    .transform((v) => v ?? []),
-  education: z
-    .array(
-      z.object({
-        degree: text,
-        institution: text,
-        year: text,
-      })
-    )
-    .nullish()
-    .transform((v) => v ?? []),
+  experience: list(z.object({ role: text, company: text, period: text, bullets: textList })),
+  projects: list(z.object({ name: text, stack: text, url: text, description: text })),
+  education: list(z.object({ degree: text, institution: text, year: text })),
   certifications: textList,
 });
 
-export const aiResponseSchema = z.object({
+export const optimizeAiSchema = z.object({
+  optimizedResume: structuredResumeSchema,
   matchedKeywords: textList,
   missingKeywords: textList,
   improvements: textList,
+  rewrites: list(z.object({ before: text, after: text })).transform((items) =>
+    items.filter((r) => r.before && r.after)
+  ),
+});
+
+export type OptimizeAiResponse = z.infer<typeof optimizeAiSchema>;
+
+export const kitAiSchema = z.object({
   coverLetter: text,
   linkedinHeadline: text,
   linkedinAbout: text,
-  optimizedResume: structuredResumeSchema,
 });
 
-export type AiResponse = z.infer<typeof aiResponseSchema>;
+export const kitRequestSchema = z.object({
+  resume: structuredResumeSchema.refine(
+    (r) => JSON.stringify(r).length <= LIMITS.resumeMax * 1.5,
+    'O currículo enviado é grande demais.'
+  ),
+  jobDescription,
+  language,
+});
 
 /** Remove cercas de markdown que alguns modelos adicionam mesmo em modo JSON. */
-export function parseAiJson(raw: string): AiResponse {
-  const cleaned = raw
+export function stripJsonFences(raw: string): string {
+  return raw
     .trim()
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/```\s*$/i, '')
     .trim();
+}
 
-  return aiResponseSchema.parse(JSON.parse(cleaned));
+export function parseOptimizeJson(raw: string): OptimizeAiResponse {
+  return optimizeAiSchema.parse(JSON.parse(stripJsonFences(raw)));
+}
+
+export function parseKitJson(raw: string) {
+  return kitAiSchema.parse(JSON.parse(stripJsonFences(raw)));
 }
