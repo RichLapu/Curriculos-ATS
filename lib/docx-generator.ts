@@ -5,7 +5,8 @@ import {
   TextRun,
   BorderStyle,
 } from 'docx';
-import { StructuredResume } from './ats-scorer';
+import { getSectionLabels } from './resume-labels';
+import type { Language, StructuredResume } from './resume-types';
 
 function createSectionHeading(title: string): Paragraph {
   return new Paragraph({
@@ -32,26 +33,9 @@ function createSectionHeading(title: string): Paragraph {
 
 export async function downloadResumeDocx(
   resume: StructuredResume,
-  language: 'pt-BR' | 'en-US' = 'pt-BR'
+  language: Language = 'pt-BR'
 ): Promise<void> {
-  const labels =
-    language === 'en-US'
-      ? {
-          summary: 'Professional Summary',
-          experience: 'Work Experience',
-          projects: 'Key Projects',
-          education: 'Education',
-          skills: 'Technical Skills & Tools',
-          certifications: 'Certifications',
-        }
-      : {
-          summary: 'Resumo Profissional',
-          experience: 'Experiência Profissional',
-          projects: 'Projetos Relevantes',
-          education: 'Formação Acadêmica',
-          skills: 'Competências Técnicas & Ferramentas',
-          certifications: 'Certificações e Cursos',
-        };
+  const labels = getSectionLabels(language);
 
   const children: Paragraph[] = [
     // Nome Completo
@@ -328,5 +312,6 @@ export async function downloadResumeDocx(
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  // Revogar imediatamente pode cancelar o download em alguns navegadores
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
