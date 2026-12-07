@@ -463,7 +463,8 @@ export default function ResumeOptimizer() {
       </main>
 
       <footer className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-8 text-center text-xs text-slate-400 print:hidden">
-        {m.footer}
+        <p>{m.footer}</p>
+        <p className="mt-1">{m.copyright(new Date().getFullYear())}</p>
       </footer>
     </div>
   );

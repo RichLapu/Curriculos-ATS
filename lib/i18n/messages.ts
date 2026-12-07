@@ -7,6 +7,7 @@ const pt = {
   skipToContent: 'Pular para o conteúdo',
   srTitle: 'ATSBoost AI: otimizador de currículos para sistemas ATS',
   footer: 'Seus dados ficam no seu navegador. O texto só é enviado à IA quando você clica em otimizar.',
+  copyright: (year: number) => `© ${year} Todos os direitos reservados. Desenvolvido por Richard Lapuente.`,
 
   header: {
     saveProfile: 'Salvar Perfil',
@@ -236,6 +237,7 @@ const en: Messages = {
   skipToContent: 'Skip to content',
   srTitle: 'ATSBoost AI: resume optimizer for ATS systems',
   footer: 'Your data stays in your browser. Text is only sent to the AI when you click optimize.',
+  copyright: (year: number) => `© ${year} All rights reserved. Developed by Richard Lapuente.`,
 
   header: {
     saveProfile: 'Save Profile',
