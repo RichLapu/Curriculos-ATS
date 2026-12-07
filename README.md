@@ -11,7 +11,9 @@ Não pede cadastro nem usa banco de dados: tudo que o usuário digita fica no pr
 
 **🔗 Demo:** [curriculos-ats.vercel.app](https://curriculos-ats.vercel.app/)
 
-![Tela do ATSBoost AI com o currículo original à esquerda e a folha A4 otimizada à direita](docs/screenshot.png)
+![Demonstração do ATSBoost AI: exemplo carregado, folha A4 gerada em streaming, score, antes x depois, carta e LinkedIn e modo escuro](docs/demo.gif)
+
+<sub>Demonstração gravada com a IA simulada dos testes E2E. [Versão em vídeo (MP4)](docs/demo.mp4).</sub>
 
 ## Funcionalidades
 
